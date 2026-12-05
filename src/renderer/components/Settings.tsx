@@ -90,7 +90,12 @@ import {
   type MoaModelSlot,
   type MoaPreset,
   type RunningSendMode,
+  type GranularRoutingConfig,
 } from "../../shared/types";
+import {
+  DEFAULT_GRANULAR_UI_CONFIG,
+  GranularRoutingSettingsSection,
+} from "./GranularRoutingSettingsSection";
 import {
   CUSTOM_PROVIDER_MAP,
   GEMINI_DEFAULT_MODEL,
@@ -134,6 +139,7 @@ const TelegramSettings = lazySettingsPanel(() => import("./TelegramSettings"), "
 const DiscordSettings = lazySettingsPanel(() => import("./DiscordSettings"), "DiscordSettings");
 const SlackSettings = lazySettingsPanel(() => import("./SlackSettings"), "SlackSettings");
 const WhatsAppSettings = lazySettingsPanel(() => import("./WhatsAppSettings"), "WhatsAppSettings");
+const PcRemoteSettings = lazySettingsPanel(() => import("./PcRemoteSettings"), "PcRemoteSettings");
 const ImessageSettings = lazySettingsPanel(() => import("./ImessageSettings"), "ImessageSettings");
 const SignalSettings = lazySettingsPanel(() => import("./SignalSettings"), "SignalSettings");
 const MattermostSettings = lazySettingsPanel(
@@ -305,6 +311,7 @@ export type SettingsTab =
   | "telegram"
   | "slack"
   | "whatsapp"
+  | "pcremote"
   | "teams"
   | "morechannels"
   | "integrations"
@@ -859,6 +866,12 @@ const sidebarItems: SidebarItem[] = [
     label: "WhatsApp",
     group: "Communication",
     icon: <MessageCircle {...I} />,
+  },
+  {
+    tab: "pcremote",
+    label: "PC Remote via Phone",
+    group: "Communication",
+    icon: <Globe {...I} />,
   },
   {
     tab: "telegram",
@@ -1713,6 +1726,9 @@ export function Settings({
     return providerSearchTerms.every((term) => searchText.includes(term));
   });
   const [routingRuntime, setRoutingRuntime] = useState<LLMRoutingRuntimeState | null>(null);
+  const [granularRouting, setGranularRouting] = useState<GranularRoutingConfig>({
+    ...DEFAULT_GRANULAR_UI_CONFIG,
+  });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [settingsSaveError, setSettingsSaveError] = useState<string | null>(null);
@@ -2950,6 +2966,10 @@ export function Settings({
       // Load full settings separately for bedrock config
       const loadedSettings = await window.electronAPI.getLLMSettings();
       setSettings(loadedSettings);
+      setGranularRouting({
+        ...DEFAULT_GRANULAR_UI_CONFIG,
+        ...loadedSettings.granularRouting,
+      });
       if (window.electronAPI?.getLLMRoutingStatus) {
         try {
           setRoutingRuntime(await window.electronAPI.getLLMRoutingStatus());
@@ -4364,6 +4384,16 @@ export function Settings({
       // when switching between providers
       const settingsToSave: LLMSettingsData = {
         ...currentSettings,
+        granularRouting: {
+          ...DEFAULT_GRANULAR_UI_CONFIG,
+          ...granularRouting,
+          ollamaCloudModel: granularRouting.ollamaCloudModel?.trim() || DEFAULT_GRANULAR_UI_CONFIG.ollamaCloudModel,
+          geminiStandardModel: granularRouting.geminiStandardModel?.trim() || DEFAULT_GRANULAR_UI_CONFIG.geminiStandardModel,
+          geminiHeavyModel: granularRouting.geminiHeavyModel?.trim() || DEFAULT_GRANULAR_UI_CONFIG.geminiHeavyModel,
+          deepseekRoutineModel: granularRouting.deepseekRoutineModel?.trim() || DEFAULT_GRANULAR_UI_CONFIG.deepseekRoutineModel,
+          deepseekHeavyModel: granularRouting.deepseekHeavyModel?.trim() || DEFAULT_GRANULAR_UI_CONFIG.deepseekHeavyModel,
+          ollamaLocalModel: granularRouting.ollamaLocalModel?.trim() || DEFAULT_GRANULAR_UI_CONFIG.ollamaLocalModel,
+        },
         modelKey:
           currentSettings.providerType === "moa" && moaDefaultPreset
             ? moaDefaultPreset
@@ -9447,6 +9477,8 @@ export function Settings({
           </div>
         </div>
 
+        <GranularRoutingSettingsSection value={granularRouting} onChange={setGranularRouting} />
+
         {testResult && (
           <div className={`test-result ${testResult.success ? "success" : "error"}`}>
             {testResult.success ? (
@@ -9660,6 +9692,8 @@ export function Settings({
                 <SlackSettings />
               ) : activeTab === "whatsapp" ? (
                 <WhatsAppSettings />
+              ) : activeTab === "pcremote" ? (
+                <PcRemoteSettings />
               ) : activeTab === "morechannels" || activeTab === "teams" ? (
                 (() => {
                   const effectiveSecondary =
