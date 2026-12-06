@@ -5,7 +5,13 @@ import {
   hasComposerPredictionAvailable,
   markComposerPredictionAvailable,
 } from "../../../hooks/useComposerPredictions";
-import { recordShownSidebarNotices, SIDEBAR_NOTICES, SidebarNotices } from "../SidebarNotices";
+import {
+  orderDeck,
+  recordSeenSidebarNotices,
+  rotateDeck,
+  SIDEBAR_NOTICES,
+  SidebarNotices,
+} from "../SidebarNotices";
 
 const predictionNotice = SIDEBAR_NOTICES.find((notice) => notice.id === "composer-predictions-v1")!;
 const seenKey = "cowork.sidebarNotices.seen";
@@ -53,13 +59,10 @@ describe("composer prediction discovery", () => {
     );
   });
 
-  it("opens the first-use tip once, including after a remount or reload", () => {
-    expect(recordShownSidebarNotices([predictionNotice])).toBe(predictionNotice);
+  it("records a notice as seen once, including after a remount or reload", () => {
+    expect(recordSeenSidebarNotices([predictionNotice])).toEqual([predictionNotice.id]);
     expect(JSON.parse(stored.get(seenKey)!)).toContain(predictionNotice.id);
-    expect(recordShownSidebarNotices([predictionNotice])).toBeUndefined();
-    expect(
-      recordShownSidebarNotices([predictionNotice], new Set(JSON.parse(stored.get(seenKey)!))),
-    ).toBeUndefined();
+    expect(recordSeenSidebarNotices([predictionNotice])).toEqual([]);
   });
 
   it("keeps a dismissed notice hidden without hiding other sidebar notices", () => {
@@ -86,7 +89,7 @@ describe("composer prediction discovery", () => {
     expect(opened).toHaveBeenCalledExactlyOnceWith({ tab: "connectors", connector: "meshy" });
   });
 
-  it("retains one-time tip behavior within the session when storage is unavailable", () => {
+  it("keeps seen state within the session when storage is unavailable", () => {
     vi.stubGlobal("localStorage", {
       getItem: () => {
         throw new Error("storage disabled");
@@ -96,42 +99,42 @@ describe("composer prediction discovery", () => {
       },
     });
     const seen = new Set<string>();
-    expect(recordShownSidebarNotices([predictionNotice], seen)).toBe(predictionNotice);
-    expect(recordShownSidebarNotices([predictionNotice], seen)).toBeUndefined();
+    expect(recordSeenSidebarNotices([predictionNotice], seen)).toEqual([predictionNotice.id]);
+    expect(recordSeenSidebarNotices([predictionNotice], seen)).toEqual([]);
     expect(() => markComposerPredictionAvailable()).not.toThrow();
   });
 });
 
-describe("Google search ending notice (#914)", () => {
-  const googleNotice = SIDEBAR_NOTICES.find((notice) => notice.id === "google-search-ending-v1")!;
-  const visibility = {
-    composerPredictionAvailable: false,
-    searchUsesClosingProvider: false,
-    searchMovedOffRetiredProvider: false,
-  };
+describe("notice deck", () => {
+  beforeEach(() => {
+    vi.stubGlobal("window", new EventTarget());
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+  });
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it("shows only while web search uses a closing provider", () => {
-    expect(googleNotice.isVisible?.(visibility)).toBe(false);
-    expect(googleNotice.isVisible?.({ ...visibility, searchUsesClosingProvider: true })).toBe(true);
+  it("sends the top card to the back, and brings the back card to the top", () => {
+    expect(rotateDeck(["a", "b", "c"], 1)).toEqual(["b", "c", "a"]);
+    expect(rotateDeck(["a", "b", "c"], -1)).toEqual(["c", "a", "b"]);
+    expect(rotateDeck(["a", "b", "c"], 2)).toEqual(["c", "a", "b"]);
+    expect(rotateDeck(["a"], 1)).toEqual(["a"]);
   });
 
-  it("comes first, with a one-time tip that names the date and alternatives", () => {
-    expect(SIDEBAR_NOTICES[0]).toBe(googleNotice);
-    // Short enough to show the date untruncated at the default sidebar width.
-    expect(googleNotice.label).toBe("Google search ends 1 Jan");
-    expect(googleNotice.tip?.description).toMatch(/1 January 2027/);
-    expect(googleNotice.tip?.description).toMatch(/Brave/);
+  it("keeps the swiped order when notices appear or are dismissed", () => {
+    expect(orderDeck(["b", "c", "a"], ["a", "b", "c", "d"])).toEqual(["b", "c", "a", "d"]);
+    expect(orderDeck(["b", "c", "a"], ["a", "c"])).toEqual(["c", "a"]);
+    expect(orderDeck([], ["a", "b"])).toEqual(["a", "b"]);
   });
 
-  it("opens Web Search settings", () => {
-    const events = new EventTarget();
-    vi.stubGlobal("window", events);
-    const opened = vi.fn();
-    events.addEventListener("open-settings", (event) => opened((event as CustomEvent).detail));
-    googleNotice.onActivate({ openUseCasesFallback: vi.fn() });
-    expect(opened).toHaveBeenCalledExactlyOnceWith({ tab: "search" });
+  it("draws the first notice on top with the next two behind it, and dots for every notice", () => {
+    const markup = renderToStaticMarkup(createElement(SidebarNotices));
+    expect(markup.match(/class="sidebar-notice-card is-depth-/g)).toHaveLength(2);
+    expect(markup).toMatch(/is-depth-0[^>]*aria-label="New: 3D models with Meshy"/);
+    expect(markup).toMatch(
+      /is-depth-1[^>]*aria-label="See how people use CoWork OS"[^>]*aria-hidden="true"/,
+    );
+    expect(markup).toContain('aria-label="Show notice 2 of 2: See how people use CoWork OS"');
+    expect(markup).toContain("Notice 1 of 2: New: 3D models with Meshy");
   });
 });
 
@@ -139,7 +142,6 @@ describe("Google search ended notice (#914)", () => {
   const endedNotice = SIDEBAR_NOTICES.find((notice) => notice.id === "google-search-ended-v1")!;
   const visibility = {
     composerPredictionAvailable: false,
-    searchUsesClosingProvider: false,
     searchMovedOffRetiredProvider: false,
   };
 
@@ -150,8 +152,20 @@ describe("Google search ended notice (#914)", () => {
     );
   });
 
-  it("explains the switch and points to Web Search settings", () => {
-    expect(endedNotice.tip?.description).toMatch(/1 January 2027/);
-    expect(endedNotice.tip?.description).toMatch(/Settings → AI Models → Web Search/);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("comes first, and explains the switch and points to Web Search settings", () => {
+    expect(SIDEBAR_NOTICES[0]).toBe(endedNotice);
+    expect(endedNotice.description).toMatch(/1 January 2027/);
+    expect(endedNotice.description).toMatch(/Settings → AI Models → Web Search/);
+  });
+
+  it("opens Web Search settings", () => {
+    const events = new EventTarget();
+    vi.stubGlobal("window", events);
+    const opened = vi.fn();
+    events.addEventListener("open-settings", (event) => opened((event as CustomEvent).detail));
+    endedNotice.onActivate({ openUseCasesFallback: vi.fn() });
+    expect(opened).toHaveBeenCalledExactlyOnceWith({ tab: "search" });
   });
 });

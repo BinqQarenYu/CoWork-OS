@@ -2,6 +2,10 @@
 
 CoWork OS is a free, open-source, GUI-first, CLI-capable local AI super app, everything app, and runtime for task execution, many-agent orchestration, generated knowledge-work artifacts, background operator loops, and multi-surface automation. Its open multi-provider harness keeps tools, skills, memory, agents, approvals, artifacts, and workflows above the model-access layer so supported routes can change without replacing the surrounding work environment.
 
+## Bounded phone voice
+
+The opt-in Control Plane `/ui` voice preview uses shared registration in desktop and Node hosts. The host owns the Realtime connection and existing provider credentials. A profile-local durable ledger reserves a full response bound before audio forwarding, and retains unknown usage across failures/restarts. Scoped open-task snapshots and inert drafts are the only model capabilities; review fills the existing task form and never dispatches work. Session identifiers isolate stale phone messages after reconnect. See [Live phone voice](live-phone-voice.md) for protocol, pricing assumptions, recovery and release limitations.
+
 ## Core Architecture
 
 - **Electron main process**: task orchestration, agent runtime, heartbeat orchestration, IPC, and tool execution
@@ -100,7 +104,7 @@ Mermaid keeps all 15 parser grammars and its complete public parser API. The
 production-only build adapter reconstructs the original modular TypeScript from
 the installed parser's source maps and retained upstream forwarding barrels,
 then preserves per-language grammar caches and lazy initialization. It accepts
-only the reviewed Mermaid 12.1.0, parser 2.0.1 and Langium 4.4.0 sources; version,
+only the reviewed Mermaid 12.3.0, parser 2.0.1 and Langium 4.4.2 sources; version,
 source hash or source-shape drift fails the build. Development uses the published
 parser. See the [parser adaptation contract](../scripts/build/mermaid-parser/README.md)
 before upgrading those dependencies.
@@ -296,6 +300,25 @@ The skill system now follows an additive contract:
 This prevents skills from hijacking the task while preserving proactive skill selection.
 
 See [Skills Runtime Model](skills-runtime-model.md) for the detailed contract.
+
+## Taste profile
+
+The user's design taste: what they make, the looks they like, and at least three saved references (images or links), each with an optional note. It is edited in an optional onboarding step (`ask_taste` in `src/renderer/hooks/useOnboardingFlow.ts`) and in Settings > Personality > Taste. Both use `src/renderer/components/taste/TasteEditor.tsx` with the `useTasteProfile` hook.
+
+- **Storage:** `src/electron/settings/taste-manager.ts` keeps the profile in the encrypted `taste` settings category. It copies image references into `<user data>/taste-refs/` under generated UUID names and drops any stored name that doesn't match that pattern when loading. Turning the profile off keeps it but leaves it out of prompts.
+- **IPC:** `taste:get`, `taste:save`, `taste:addImages` and `taste:describe`, plus a `taste:changed` event (`src/electron/ipc/taste-handlers.ts`). The renderer never sends a file path: images come from a picker dialog the main process opens, and a save can only keep or drop image references that already exist. Saves are validated with a strict zod schema. `taste:describe` is rate limited, and all channels accept calls only from the main app window.
+- **Summary:** `src/electron/settings/taste-describe.ts` makes one call to the configured task model. It sends the picks and notes, plus up to 8 downscaled images when the model accepts images, and stores the reply as a short summary with a signature of what it was written from. Settings shows when the references have changed since. Onboarding runs it in the background once a model is connected, and the user can edit the summary or write it again.
+- **Prompts:** `src/electron/settings/taste-prompt.ts` builds two blocks with user text flattened to single lines. The compact block is appended by `PersonalityManager.getPersonalityPrompt` and `getPersonalityPromptById`, so every task and sub-agent sees it. The full block is added to `use_skill` content for design skills (`isTasteAwareSkill`: bundled frontend, image, motion and video skills, or the Design/Creative/Media categories) and says to match the references without copying them.
+- **No new file access:** images are read only when the summary is written. Tasks get the summary, notes and links, never the `taste-refs` folder.
+
+## Bot reference examples
+
+A bot (agent role) can keep up to 5 examples of finished work its tasks should match, each with a title, text and an optional "What to take from it" note. They are edited in the "Examples to match" section of New bot and Edit bot (`src/renderer/components/BotExamplesField.tsx`, shown by `BotFormDialog`). `CreateBotDialog` saves them once the bot exists, and `BotProfileDialog` loads and saves them with the rest of the bot.
+
+- **Storage:** `src/electron/agents/bot-examples-store.ts` keeps `{ byBot: { <role id>: BotExample[] } }` in the encrypted `bot-examples` settings category. These are user-written settings, not part of the bot's memory file, which the agent writes. Saving replaces a bot's list, keeping existing ids. Text is limited to 6,000 characters and keeps its line breaks. Deleting a bot (`agentRole:delete`) removes its examples.
+- **IPC:** `botExamples:get`, `botExamples:save` and `botExamples:import` (`src/electron/ipc/bot-examples-handlers.ts`). The role id must name an existing bot, and saves are validated with a strict zod schema. Saves and imports are rate limited, and all channels refuse subframes and windows other than the main one.
+- **Import:** `botExamples:import` takes no arguments. The main process shows a file picker, and `src/electron/agents/bot-example-import.ts` reads the chosen file (10 MB cap). Text formats are read as UTF-8 and HTML is reduced to its visible text. PDFs go through `extractPdfText`, and .docx files through `readDocumentArchiveBuffer` and mammoth. Text past 6,000 characters is cut and the result says so.
+- **Prompt:** `executor.getRoleContextPrompt()` adds `buildBotExamplesPrompt` (`src/electron/agents/bot-examples-prompt.ts`) after the bot's persona. The block, headed `EXAMPLES TO MATCH:`, asks for the same structure, length, tone and formatting without reusing the examples' facts, names or figures. Each example sits in an `<example>` tag, and any `<example` or `</example` inside the text is escaped, so example text can't close its own tag.
 
 ## Gateway Message Lifecycle
 

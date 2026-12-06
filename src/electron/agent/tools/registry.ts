@@ -1,4 +1,12 @@
 import { ExecutionEnvironmentController } from "../../environments/ExecutionEnvironmentController";
+import { getTastePromptSafe } from "../../settings/taste-manager";
+import { isTasteAwareSkill } from "../../settings/taste-prompt";
+import {
+  beforeToolBlockReason,
+  getLifecycleHooksService,
+  type HookRun,
+} from "../../lifecycle-hooks/LifecycleHooksService";
+import { connectorRulesForModel, normalizeConnectorRules } from "../../../shared/connector-rules";
 import { describeToolApprovalRequest } from "../tool-approval-description";
 import {
   DELEGATED_REQUEST_HEADER,
@@ -209,6 +217,7 @@ import {
   resolvePersonalityPreference,
 } from "../../../shared/agent-preferences";
 import { ModelCapabilityRegistry } from "../llm/ModelCapabilityRegistry";
+import { effectiveTaskModelConfigFor } from "../task-model-config";
 import { LLMProviderFactory } from "../llm/provider-factory";
 import {
   createConfiguredJevProvider,
@@ -777,6 +786,9 @@ const MAX_CREDENTIAL_CARDS_PER_TASK = 3;
 /** Connect cards one task may show for the same built-in integration. */
 const MAX_NATIVE_CONNECT_CARDS = 2;
 
+/** Tools that write a file, after which after_file_edit hooks run. */
+const FILE_EDIT_TOOLS = new Set(["write_file", "edit_file", "copy_file", "rename_file"]);
+
 export class ToolRegistry {
   private static mermaidValidationInitialized = false;
   private fileTools: FileTools;
@@ -853,6 +865,7 @@ export class ToolRegistry {
   private semanticsInvariantLogged = false;
   private cachedToolDefinitionsKey: string | null = null;
   private cachedToolDefinitions: LLMTool[] | null = null;
+  private nativeToolNames: Set<string> | undefined;
   private toolDescriptionsCache = new Map<string, string>();
   private jevSkillOrder: string[] = [];
   private resolvedSkillInvocations = new Map<string, SkillApplication>();
@@ -985,7 +998,7 @@ export class ToolRegistry {
     } catch {
       // Settings unavailable: the default prefix still classifies connector tools.
     }
-    if (!toolName.startsWith(prefix)) return false;
+    if (!toolName.startsWith(prefix) || this.hasNativeTool(toolName)) return false;
     try {
       const id = MCPClientManager.getInstance().getServerIdForTool(toolName.slice(prefix.length));
       return typeof id === "string" && this.connectorsOff.has(id);
@@ -996,6 +1009,7 @@ export class ToolRegistry {
   }
 
   private invalidateToolCaches(): void {
+    this.nativeToolNames = undefined;
     this.cachedToolDefinitionsKey = null;
     this.cachedToolDefinitions = null;
     this.toolDescriptionsCache.clear();
@@ -1085,6 +1099,9 @@ export class ToolRegistry {
               transport: server.transport,
               defaultToolsApprovalMode: server.defaultToolsApprovalMode,
               toolApprovals: server.toolApprovals,
+              reviewedReadOnlyTools: server.reviewedReadOnlyTools,
+              reviewedReadOnlyRoute: server.reviewedReadOnlyRoute,
+              rules: normalizeConnectorRules(server.rules),
             }))
             .sort((a, b) => a.id.localeCompare(b.id)),
           managerVersion: mcpManagerVersion,
@@ -1590,6 +1607,7 @@ export class ToolRegistry {
   }
 
   private botWorksOnSource: (() => BotWorksOn | undefined) | null = null;
+  private executionModeSource?: () => string;
 
   /** Sessions the user mentioned in their own words in this task; session_read reads only these. */
   private mentionedSessionSource?: () => ReadonlySet<string>;
@@ -1601,6 +1619,10 @@ export class ToolRegistry {
   setBotWorksOnSource(source: (() => BotWorksOn | undefined) | null): void {
     this.botWorksOnSource = source;
     this.invalidateToolCaches();
+  }
+
+  setExecutionModeSource(source: () => string): void {
+    this.executionModeSource = source;
   }
 
   private currentBotWorksOn(): BotWorksOn | undefined {
@@ -2092,6 +2114,7 @@ export class ToolRegistry {
 
     // Collect built-in tool names before adding MCP tools
     const builtinToolNames = new Set(allTools.map((t) => t.name));
+    this.nativeToolNames = builtinToolNames;
 
     // Add MCP tools from connected servers, filtering out those that shadow built-in tools
     const settings = MCPSettingsManager.loadSettings();
@@ -2100,7 +2123,7 @@ export class ToolRegistry {
 
     for (const mcpTool of mcpTools) {
       const baseName = mcpTool.name.slice(prefix.length);
-      if (builtinToolNames.has(baseName)) {
+      if (builtinToolNames.has(baseName) || this.hasNativeTool(mcpTool.name)) {
         // Skip MCP tools that shadow built-in tools - prefer built-in versions
         shadowedTools.push(mcpTool.name);
       } else {
@@ -2132,7 +2155,7 @@ export class ToolRegistry {
     const disabledBySettings: string[] = [];
     filteredTools = filteredTools.filter((tool) => {
       // MCP tools are not affected by built-in settings
-      if (tool.name.startsWith(prefix)) {
+      if (tool.runtime?.capabilityTags?.includes("mcp")) {
         return true;
       }
       // Meta tools are always enabled
@@ -2209,8 +2232,8 @@ export class ToolRegistry {
     const priorityOrder = { high: 0, normal: 1, low: 2 };
     const sortedTools = filteredTools.sort((a, b) => {
       // MCP tools always come after built-in tools at the same priority
-      const aIsMcp = a.name.startsWith(prefix);
-      const bIsMcp = b.name.startsWith(prefix);
+      const aIsMcp = a.runtime?.capabilityTags?.includes("mcp") === true;
+      const bIsMcp = b.runtime?.capabilityTags?.includes("mcp") === true;
 
       const aPriority = aIsMcp ? "normal" : BuiltinToolsSettingsManager.getToolPriority(a.name);
       const bPriority = bIsMcp ? "normal" : BuiltinToolsSettingsManager.getToolPriority(b.name);
@@ -2238,6 +2261,21 @@ export class ToolRegistry {
       this.getTools().find((tool) => tool.name === toolName)?.runtime ||
       getDefaultRuntimeToolMetadata(toolName)
     );
+  }
+
+  private hasNativeTool(toolName: string): boolean {
+    return (
+      this.handlerRegistry?.hasPrimaryHandler(toolName) === true ||
+      this.nativeToolNames?.has(toolName) === true
+    );
+  }
+
+  getMcpToolPolicy(toolName: string) {
+    if (this.hasNativeTool(toolName)) return undefined;
+    const policy = getConfiguredMcpToolPolicy(toolName);
+    if (!policy) return undefined;
+    if (!this.nativeToolNames) this.getTools();
+    return this.hasNativeTool(toolName) ? undefined : policy;
   }
 
   private async assertApplicationRecoveryBoundary(
@@ -2268,7 +2306,7 @@ export class ToolRegistry {
   getMcpServerName(toolName: string): string | null {
     const settings = MCPSettingsManager.loadSettings();
     const prefix = settings.toolNamePrefix || "mcp_";
-    if (!toolName.startsWith(prefix)) return null;
+    if (!toolName.startsWith(prefix) || this.hasNativeTool(toolName)) return null;
     const rawToolName = toolName.slice(prefix.length);
     try {
       const manager = MCPClientManager.getInstance();
@@ -2309,7 +2347,7 @@ export class ToolRegistry {
   private getMcpEndpointForTool(toolName: string): string | null {
     const settings = MCPSettingsManager.loadSettings();
     const prefix = settings.toolNamePrefix || "mcp_";
-    if (!toolName.startsWith(prefix)) return null;
+    if (!toolName.startsWith(prefix) || this.hasNativeTool(toolName)) return null;
     const rawToolName = toolName.slice(prefix.length);
     try {
       const manager = MCPClientManager.getInstance();
@@ -2561,7 +2599,7 @@ export class ToolRegistry {
       if (input?.action === "list_subscriptions") return null;
       return input?.action === "list_events" ? "network_access" : "external_service";
     }
-    if (getConfiguredMcpToolPolicy(canonicalToolName)) return "external_service";
+    if (this.getMcpToolPolicy(canonicalToolName)) return "external_service";
     if (canonicalToolName === "Skill") return null;
     // Asking for a secret only shows the person a card (their consent); using one asks below.
     if (canonicalToolName === "request_protected_credential") return null;
@@ -2675,7 +2713,7 @@ export class ToolRegistry {
   private getCodexConsentServer(toolName: string) {
     const settings = MCPSettingsManager.loadSettings();
     const prefix = settings.toolNamePrefix || "mcp_";
-    if (!toolName.startsWith(prefix)) return null;
+    if (!toolName.startsWith(prefix) || this.hasNativeTool(toolName)) return null;
     const rawName = toolName.slice(prefix.length);
     if (rawName !== "js" && rawName !== "js_reset") return null;
     const manager = MCPClientManager.getInstance();
@@ -2943,6 +2981,9 @@ export class ToolRegistry {
     const policyMiddleware: ToolExecutionMiddleware = async (context, next) => {
       const executionStartedAt = Date.now();
       const runtime = this.getRuntimeMetadata(context.request.name);
+      if (runtime.capabilityTags.includes("mcp")) {
+        await this.assertMcpReadModePolicy(context.request.name);
+      }
       const toolCallId =
         typeof context.request.runtime?.toolUseId === "string" &&
         context.request.runtime.toolUseId.trim()
@@ -3003,6 +3044,7 @@ export class ToolRegistry {
             serverName,
             context.request.input,
             mcpCostLines,
+            this.getMcpToolPolicy(context.request.name)?.rules,
           )
         : null;
       const skillWorkspaceTarget = this.getSkillManagementWorkspaceTarget(
@@ -4119,7 +4161,7 @@ export class ToolRegistry {
     );
     register(
       "speculative_runs",
-      async ({ request }) => this.speculativeRunTools.listRuns(request.input),
+      async ({ request }) => this.listSpeculativeRuns(request.input),
       readParallelSchedulerSpec,
     );
     register(
@@ -4589,13 +4631,17 @@ export class ToolRegistry {
       (name) => KnowledgeGraphTools.isKnowledgeGraphTool(name),
       async ({ request }) => this.knowledgeGraphTools.executeTool(request.name, request.input),
     );
-    registerPredicate(
+    this.handlerRegistry.registerPredicate(
       (name) => {
         const settings = MCPSettingsManager.loadSettings();
         const prefix = settings.toolNamePrefix || "mcp_";
-        return name.startsWith(prefix);
+        if (!name.startsWith(prefix)) return false;
+        if (!this.nativeToolNames) this.getTools();
+        return !this.hasNativeTool(name);
       },
       async ({ request }) => this.tryExecuteMCPTool(request.name, request.input, request.runtime),
+      undefined,
+      true,
     );
   }
 
@@ -4656,9 +4702,12 @@ export class ToolRegistry {
 
         return {
           name: `${prefix}${tool.name}`,
-          description: serverName
-            ? `${baseDescription} Provided by MCP server "${serverName}".`
-            : baseDescription,
+          // The server's description is its own text; the person's rules follow it, apart.
+          description:
+            (serverName
+              ? `${baseDescription} Provided by MCP server "${serverName}".`
+              : baseDescription) +
+            (server ? connectorRulesForModel(server.name, server.rules) : ""),
           input_schema: { ...tool.inputSchema, properties: tool.inputSchema.properties || {} },
           runtime: {
             ...getDefaultRuntimeToolMetadata(`${prefix}${tool.name}`),
@@ -4867,17 +4916,20 @@ export class ToolRegistry {
       throw new Error(`Invalid period. Expected one of: ${allowed.join(", ")}`);
     }
 
-    return withTaskGetHints(
-      this.daemon.queryTaskHistory({
-        period,
-        from: input.from,
-        to: input.to,
-        limit: input.limit,
-        workspaceId: input.workspace_id,
-        query: input.query,
-        includeMessages: input.include_messages,
-      }),
-    );
+    const history = this.daemon.queryTaskHistory({
+      period,
+      from: input.from,
+      to: input.to,
+      limit: input.limit,
+      workspaceId: input.workspace_id,
+      query: input.query,
+      includeMessages: input.include_messages,
+    });
+    // The listed tasks' prompts and last messages are returned to this run.
+    if (history.success) {
+      this.takeOnUntrustedSourcesOfAll(history.tasks.map((task: Any) => task?.id));
+    }
+    return withTaskGetHints(history);
   }
 
   /**
@@ -4898,17 +4950,20 @@ export class ToolRegistry {
     ) {
       throw new Error("Sessions can't be read from a bot's session.");
     }
-    return readMentionedSession(input, {
+    const read = await readMentionedSession(input, {
       mentionedSessionIds: () => this.mentionedSessionSource?.() ?? new Set<string>(),
       currentTaskId: this.taskId,
       getTask: (id) => this.daemon.getTaskById(id),
       getTaskEvents: (id, options) => this.daemon.getTaskEvents(id, options),
       getWorkspaceName: (workspaceId) => this.daemon.getWorkspaceById(workspaceId)?.name,
     });
+    // The other session's messages are returned to this run.
+    this.takeOnUntrustedSourcesOfAll([input?.sessionId]);
+    return read;
   }
 
   private async taskGet(input: { taskId?: string; task_id?: string; id?: string }): Promise<Any> {
-    return getTaskForRecall(input?.taskId ?? input?.task_id ?? input?.id, {
+    const recalled = await getTaskForRecall(input?.taskId ?? input?.task_id ?? input?.id, {
       getTask: (id) => this.daemon.getTaskById(id),
       getChildTasks: (id) => this.daemon.getChildTasks(id),
       getTaskEvents: (id, options) => this.daemon.getTaskEvents(id, options),
@@ -4923,6 +4978,9 @@ export class ToolRegistry {
       },
       getWorkspaceName: (workspaceId) => this.daemon.getWorkspaceById(workspaceId)?.name,
     });
+    // Only when the other task's summary or last reply was actually returned.
+    if (recalled?.success === true) this.takeOnUntrustedSourcesOfAll([recalled.id]);
+    return recalled;
   }
 
   /**
@@ -4950,7 +5008,7 @@ export class ToolRegistry {
       throw new Error(`Invalid period. Expected one of: ${allowed.join(", ")}`);
     }
 
-    return this.daemon.queryTaskEvents({
+    const result = await this.daemon.queryTaskEvents({
       period,
       from: input.from,
       to: input.to,
@@ -4959,6 +5017,11 @@ export class ToolRegistry {
       types: input.types,
       includePayload: input.include_payload,
     });
+    // Other tasks' messages and tool output are returned to this run.
+    if (result.success) {
+      this.takeOnUntrustedSourcesOfAll(result.events.map((event: Any) => event?.taskId));
+    }
+    return result;
   }
 
   private async requestUserInput(input: {
@@ -5619,11 +5682,84 @@ ${skillDescriptions}`;
     const selectedComputer = this.environmentController?.();
     if (selectedComputer?.isSelected()) input = selectedComputer.normalizeInput(name, input);
     await ToolRegistry.prototype.assertApplicationRecoveryBoundary.call(this, name, input, runtime);
-    if (this.handlerRegistry.has(name)) {
-      return await this.executeWithRegisteredHandler(name, input, runtime);
+    // Agent tool calls come through here: the workspace's approved lifecycle hooks run around
+    // both kinds of handler (the inner executeTool doesn't run them again).
+    const execute = async (
+      callRuntime: Record<string, unknown> | undefined,
+    ): Promise<{ result: Any; policyTrace?: Any }> => {
+      if (this.handlerRegistry.has(name)) {
+        return await this.executeWithRegisteredHandler(name, input, callRuntime);
+      }
+      return { result: await this.executeTool(name, input, callRuntime) };
+    };
+    if (runtime?.__lifecycleHooksWrapped === true || !getLifecycleHooksService())
+      return execute(runtime);
+    return this.runWithLifecycleHooks(
+      name,
+      input,
+      () => execute({ ...runtime, __lifecycleHooksWrapped: true }),
+      (execution) => execution?.result,
+    );
+  }
+
+  /**
+   * Runs a tool call inside the workspace's approved lifecycle hooks: a before_tool hook can
+   * stop it; after_tool and after_file_edit hooks run once it succeeded.
+   */
+  private async runWithLifecycleHooks<T>(
+    name: string,
+    input: Any,
+    run: () => Promise<T>,
+    resultOf: (value: T) => Any,
+  ): Promise<T> {
+    const lifecycleHooks = getLifecycleHooksService();
+    if (!lifecycleHooks) return run();
+    if (lifecycleHooks.hooksFor(this.workspace, "before_tool", { toolName: name }).length > 0) {
+      const runs = await lifecycleHooks.run(this.workspace, "before_tool", {
+        toolName: name,
+        toolInput: input,
+      });
+      this.logLifecycleHookRuns("before_tool", name, runs);
+      const reason = beforeToolBlockReason(runs);
+      if (reason) {
+        throw new Error(
+          `Tool "${name}" blocked: ${reason}. Don't try another way around it; tell the user.`,
+        );
+      }
     }
-    const result = await this.executeTool(name, input, runtime);
-    return { result };
+    const hasAfter =
+      lifecycleHooks.hooksFor(this.workspace, "after_tool", { toolName: name }).length > 0;
+    const editedFile = FILE_EDIT_TOOLS.has(name) ? this.editedFilePath(input) : "";
+    const value = await run();
+    if (!hasAfter && !editedFile) return value;
+    const result = resultOf(value);
+    if (result && typeof result === "object" && result.success === false) return value;
+    if (hasAfter) {
+      this.logLifecycleHookRuns(
+        "after_tool",
+        name,
+        await lifecycleHooks.run(this.workspace, "after_tool", {
+          toolName: name,
+          toolInput: input,
+        }),
+      );
+    }
+    if (
+      editedFile &&
+      lifecycleHooks.hooksFor(this.workspace, "after_file_edit", { filePath: editedFile }).length >
+        0
+    ) {
+      this.logLifecycleHookRuns(
+        "after_file_edit",
+        name,
+        await lifecycleHooks.run(this.workspace, "after_file_edit", {
+          toolName: name,
+          toolInput: input,
+          filePath: editedFile,
+        }),
+      );
+    }
+    return value;
   }
 
   private async assertResponsibilityPolicy(
@@ -5653,6 +5789,47 @@ ${skillDescriptions}`;
     }
   }
 
+  /** The absolute path a file-editing tool wrote, or "" when it can't be told. */
+  private editedFilePath(input: Any): string {
+    const raw =
+      typeof input?.path === "string"
+        ? input.path
+        : typeof input?.file_path === "string"
+          ? input.file_path
+          : typeof input?.destination === "string"
+            ? input.destination
+            : "";
+    if (!raw) return "";
+    return path.isAbsolute(raw) ? raw : path.join(this.workspace.path, raw);
+  }
+
+  /** Lifecycle hook runs show in the session's activity, without their full output. */
+  private logLifecycleHookRuns(event: string, toolName: string, runs: readonly HookRun[]): void {
+    for (const run of runs) {
+      try {
+        this.daemon.logEvent(this.taskId, "log", {
+          message: `Workspace hook (${event}${toolName ? `, ${toolName}` : ""}): ${
+            run.skipped
+              ? `didn't run (${run.skipped})`
+              : run.timedOut
+                ? "timed out"
+                : `exited with ${run.exitCode}`
+          }`,
+          lifecycleHook: {
+            event,
+            toolName,
+            command: run.hook.command.slice(0, 200),
+            exitCode: run.exitCode,
+            timedOut: run.timedOut,
+            ...(run.skipped ? { skipped: run.skipped } : {}),
+          },
+        });
+      } catch {
+        // Logging never fails the tool.
+      }
+    }
+  }
+
   async executeTool(name: string, input: Any, _runtime?: Record<string, unknown>): Promise<Any> {
     // A built-in integration's call that fails on sign-in points the agent at
     // connect_integration, as an MCP server's does. Checked once, around the whole call.
@@ -5674,6 +5851,15 @@ ${skillDescriptions}`;
       _runtime,
     );
     await this.assertResponsibilityPolicy(name, input);
+    // The workspace's approved lifecycle hooks (.cowork/policy/hooks.json) around the call.
+    if (_runtime?.__lifecycleHooksWrapped !== true && getLifecycleHooksService()) {
+      return this.runWithLifecycleHooks(
+        name,
+        input,
+        () => this.executeTool(name, input, { ..._runtime, __lifecycleHooksWrapped: true }),
+        (result) => result,
+      );
+    }
     if (this.handlerRegistry.has(name)) {
       const execution = await this.executeWithRegisteredHandler(name, input, _runtime);
       return execution?.result ?? execution;
@@ -6135,7 +6321,7 @@ ${skillDescriptions}`;
     if (name === "withdraw_task_proposal") {
       return await this.taskProposalTools.withdrawTaskProposal(input);
     }
-    if (name === "speculative_runs") return await this.speculativeRunTools.listRuns(input);
+    if (name === "speculative_runs") return await this.listSpeculativeRuns(input);
     if (name === "thread_subscribe") return await this.threadTools.subscribe(input);
     if (name === "thread_unsubscribe") return await this.threadTools.unsubscribe(input);
     if (name === "manage_connector_events") return await this.manageConnectorEvents(input);
@@ -6561,6 +6747,16 @@ ${skillDescriptions}`;
   /**
    * Try to execute an MCP tool if the name matches
    */
+  private async assertMcpReadModePolicy(name: string): Promise<void> {
+    const mode = this.executionModeSource?.() ?? (await this.getTaskExecutionMode());
+    if (mode === "chat") throw new Error(`MCP calls are unavailable in chat mode: "${name}".`);
+    if (mode !== "plan" && mode !== "analyze") return;
+    const policy = getConfiguredMcpToolPolicy(name);
+    if (!policy?.reviewedReadOnly || !policy.enabled || policy.blockedReason) {
+      throw new Error(`MCP tool "${name}" needs a local read-only review for ${mode} mode.`);
+    }
+  }
+
   private async tryExecuteMCPTool(
     name: string,
     input: Any,
@@ -6570,7 +6766,7 @@ ${skillDescriptions}`;
     const prefix = settings.toolNamePrefix || "mcp_";
 
     // Not an MCP tool if it doesn't have the prefix
-    if (!name.startsWith(prefix)) {
+    if (!name.startsWith(prefix) || this.hasNativeTool(name)) {
       return null;
     }
 
@@ -6606,6 +6802,7 @@ ${skillDescriptions}`;
     if (this.isConnectorTurnedOff(name)) {
       throw new Error(`"${routedServer?.name || name}" is turned off for this conversation`);
     }
+    await this.assertMcpReadModePolicy(name);
     const endpointDecision = this.evaluateMcpEndpointNetworkPolicy(name);
     if (endpointDecision?.action === "deny") {
       throw new Error(`MCP endpoint access denied for "${name}": ${endpointDecision.reason}`);
@@ -6658,6 +6855,8 @@ ${skillDescriptions}`;
         )
           throw new Error("MCP authority changed before send; request approval again");
       };
+      check();
+      await this.assertMcpReadModePolicy(name);
       check();
       await this.assertResponsibilityPolicy(name, input);
       check();
@@ -7971,10 +8170,13 @@ ${skillDescriptions}`;
     }
 
     // Expand the skill prompt with provided parameters
-    const expandedPrompt = skillLoader.expandPrompt(skill, parameters, {
+    const skillPrompt = skillLoader.expandPrompt(skill, parameters, {
       artifactDir,
       workspaceArtifactDir,
     });
+    // Design skills also get the user's taste with how to use their saved references.
+    const tasteBlock = isTasteAwareSkill(skill) ? getTastePromptSafe("full") : "";
+    const expandedPrompt = tasteBlock ? `${skillPrompt}\n\n${tasteBlock}` : skillPrompt;
     // Tool prerequisites determine eligibility; they are not an exhaustive
     // task allowlist. Promoting them to allowedTools would hide unrelated
     // capabilities needed by later steps (for example, saving a summary).
@@ -12913,6 +13115,10 @@ ${skillDescriptions}`;
       { total: 0, pending: 0, spawned: 0, running: 0, completed: 0, failed: 0 },
     );
 
+    // Each node's output or error text is returned to this run.
+    for (const node of snapshot.nodes) {
+      if (node.output || node.summary || node.error) this.takeOnOutputOfNode(node);
+    }
     return {
       success: true,
       run: {
@@ -13249,8 +13455,10 @@ ${skillDescriptions}`;
       typeof model_preference === "string" ? model_preference.trim().toLowerCase() : "";
     const personalityPref = typeof personality === "string" ? personality.trim().toLowerCase() : "";
     const capabilityRouted =
-      !model_preference && capability_hint
-        ? ModelCapabilityRegistry.selectForTask(String(capability_hint))
+      !modelPref && capability_hint
+        ? ModelCapabilityRegistry.isCapability(capability_hint)
+          ? ModelCapabilityRegistry.selectForCapability(capability_hint)
+          : ModelCapabilityRegistry.selectForTask(capability_hint)
         : undefined;
     const personalityId: PersonalityId | undefined =
       personalityPref === "same"
@@ -13263,21 +13471,18 @@ ${skillDescriptions}`;
     const extractionMode = phaseCEnabled && isExtractionLikePrompt(prompt, workerRole);
     const parentTask = await this.getDelegationParentTask();
 
-    // A child inherits the parent's model route unless a cheaper or specific
-    // model is asked for. Leaving providerType/modelKey unset keeps the
-    // configured provider failover chain, which a pinned modelKey disables.
+    const parentModelConfig = parentTask
+      ? await effectiveTaskModelConfigFor(parentTask, (id) => this.daemon.getAgentRoleById(id))
+      : undefined;
     const requestedModelKey =
       modelPref === "same"
         ? undefined
-        : (resolveModelPreferenceToModelKey(model_preference ?? capabilityRouted) ??
+        : (resolveModelPreferenceToModelKey(modelPref || capabilityRouted) ??
           (extractionMode ? EXTRACTION_SUB_AGENT_MODEL_KEY : undefined));
-    const inheritedRoute = requestedModelKey
-      ? {}
-      : {
-          providerType: parentTask?.agentConfig?.providerType,
-          modelKey: parentTask?.agentConfig?.modelKey,
-        };
-    const modelKey = requestedModelKey ?? inheritedRoute.modelKey;
+    const childRoute = LLMProviderFactory.resolveDelegatedModelConfig(
+      parentModelConfig,
+      requestedModelKey,
+    );
 
     const normalizedMaxTurns =
       typeof max_turns === "number" && Number.isFinite(max_turns)
@@ -13289,6 +13494,7 @@ ${skillDescriptions}`;
     const agentConfig: AgentConfig = {
       maxTurns: normalizedMaxTurns,
       retainMemory: false,
+      ...childRoute,
     };
     const externalRuntime = resolveSpawnAgentExternalRuntime({
       runtime,
@@ -13311,8 +13517,6 @@ ${skillDescriptions}`;
       agentConfig.allowedTools = [...EXTRACTION_SUB_AGENT_ALLOWED_TOOLS];
     }
 
-    if (inheritedRoute.providerType) agentConfig.providerType = inheritedRoute.providerType;
-    if (modelKey) agentConfig.modelKey = modelKey;
     if (personalityId) agentConfig.personalityId = personalityId;
 
     const taskTitle =
@@ -13677,6 +13881,66 @@ ${skillDescriptions}`;
   /**
    * Internal method to wait for an agent to complete
    */
+  /**
+   * Text written by another run (a sub-agent's result, status or events) is about to be
+   * returned to this run as a tool result: this run takes on that run's untrusted sources.
+   * A remote agent has no task here and is skipped.
+   */
+  private takeOnUntrustedSourcesOf(otherTaskId: string | null | undefined): void {
+    if (otherTaskId && typeof this.daemon.carryUntrustedSources === "function") {
+      this.daemon.carryUntrustedSources(otherTaskId, this.taskId);
+    }
+  }
+
+  /** `speculative_runs`: each run's report was written by its worker task. */
+  private async listSpeculativeRuns(input: Record<string, unknown> | undefined) {
+    const result = await this.speculativeRunTools.listRuns(input);
+    if (Array.isArray(result.runs)) {
+      this.takeOnUntrustedSourcesOfAll(
+        result.runs.map((run: Any) => (run?.summary || run?.testEvidence ? run.taskId : undefined)),
+      );
+    }
+    return result;
+  }
+
+  /**
+   * A delegated node's output is returned to this run: it takes on the sources of the local
+   * task that wrote it, or, for a remote agent (no task here), records that agent's reply as
+   * an untrusted source of its own.
+   */
+  private takeOnOutputOfNode(
+    node:
+      | Pick<OrchestrationGraphNode, "taskId" | "remoteTaskId" | "acpAgentId" | "dispatchTarget">
+      | null
+      | undefined,
+  ): void {
+    if (!node) return;
+    if (node.taskId) this.takeOnUntrustedSourcesOf(node.taskId);
+    else if (typeof this.daemon.markRemoteAgentReply === "function") {
+      this.daemon.markRemoteAgentReply(this.taskId, node);
+    }
+  }
+
+  /** Whether a wait on a delegated node came back with text the node wrote. */
+  private static returnedNodeText(result: {
+    status: string;
+    resultSummary?: string;
+    error?: string;
+  }): boolean {
+    if (result.resultSummary) return true;
+    return Boolean(result.error) && result.status !== "timeout" && result.status !== "running";
+  }
+
+  /** The same for every other task whose text one result quotes, each task once. */
+  private takeOnUntrustedSourcesOfAll(taskIds: Iterable<unknown>): void {
+    const seen = new Set<string>([this.taskId]);
+    for (const taskId of taskIds) {
+      if (typeof taskId !== "string" || !taskId || seen.has(taskId)) continue;
+      seen.add(taskId);
+      this.takeOnUntrustedSourcesOf(taskId);
+    }
+  }
+
   private async waitForAgentInternal(
     taskId: string,
     timeoutSeconds: number,
@@ -13693,6 +13957,9 @@ ${skillDescriptions}`;
         : undefined;
     if (delegatedNode) {
       const result = await this.daemon.waitForDelegatedNode(this.taskId, taskId, timeoutSeconds);
+      if (ToolRegistry.returnedNodeText(result)) {
+        this.takeOnOutputOfNode(result.node || delegatedNode);
+      }
       if (result.node) {
         this.daemon.logEvent(this.taskId, result.success ? "agent_completed" : "agent_failed", {
           childTaskId: result.node.taskId || result.node.remoteTaskId || taskId,
@@ -13742,6 +14009,7 @@ ${skillDescriptions}`;
       if (["completed", "failed", "cancelled"].includes(task.status)) {
         const isSuccess = task.status === "completed";
 
+        this.takeOnUntrustedSourcesOf(resolvedTaskId);
         // Log result event to parent
         this.daemon.logEvent(this.taskId, isSuccess ? "agent_completed" : "agent_failed", {
           childTaskId: resolvedTaskId,
@@ -13846,6 +14114,7 @@ ${skillDescriptions}`;
       };
     }
     // The same terminal result was pushed as an event, which also logged agent_completed/failed.
+    this.takeOnOutputOfNode(pushedNode);
     return {
       success: result.success,
       status: result.status,
@@ -13909,6 +14178,7 @@ ${skillDescriptions}`;
     const handle = handleOf(node);
     if (!handle) {
       const terminal = isTerminal(node.status);
+      if (node.summary || node.output) this.takeOnOutputOfNode(node);
       return {
         task_id: node.id,
         title: node.title,
@@ -13920,6 +14190,9 @@ ${skillDescriptions}`;
 
     const remainingSeconds = Math.max(1, Math.round((deadline - Date.now()) / 1000));
     const result = await this.daemon.waitForDelegatedNode(this.taskId, handle, remainingSeconds);
+    if (ToolRegistry.returnedNodeText(result)) {
+      this.takeOnOutputOfNode(result.node || node);
+    }
     return {
       task_id: handle,
       title: node.title,
@@ -14133,6 +14406,9 @@ ${skillDescriptions}`;
       for (const id of task_ids) {
         const delegatedNode = await this.daemon.findDelegatedNode(this.taskId, id);
         if (delegatedNode && !delegatedNode.taskId) {
+          if (delegatedNode.summary || delegatedNode.output || delegatedNode.error) {
+            this.takeOnOutputOfNode(delegatedNode);
+          }
           delegatedNodes.push({
             task_id: delegatedNode.publicHandle || delegatedNode.remoteTaskId || delegatedNode.id,
             title: delegatedNode.title,
@@ -14165,6 +14441,7 @@ ${skillDescriptions}`;
       for (const run of graphRuns) {
         for (const node of run.nodes) {
           if (!node.publicHandle || node.taskId) continue;
+          if (node.summary || node.output || node.error) this.takeOnOutputOfNode(node);
           delegatedNodes.push({
             task_id: node.publicHandle,
             title: node.title,
@@ -14180,6 +14457,10 @@ ${skillDescriptions}`;
       }
     }
 
+    // Each listed agent's result or error text is returned to this run.
+    for (const task of tasks) {
+      if (task.resultSummary || task.error) this.takeOnUntrustedSourcesOf(task.id);
+    }
     const agents = [
       ...tasks.map((task) => ({
         task_id: task.id,
@@ -14817,6 +15098,7 @@ ${skillDescriptions}`;
     const types = requestedTypes && requestedTypes.length > 0 ? requestedTypes : defaultTypes;
     const events = this.daemon.getTaskEvents(resolved.taskId, { limit, types });
     const summarized = events.map((event) => this.summarizeAgentEvent(event));
+    if (summarized.length > 0) this.takeOnUntrustedSourcesOf(resolved.taskId);
 
     return {
       success: true,
@@ -16025,14 +16307,14 @@ ${skillDescriptions}`;
               type: "string",
               enum: ["same", "cheaper", "smarter"],
               description:
-                'Model selection: "same" uses the parent\'s model, "cheaper" selects Haiku (fast/cheap) for bulk or mechanical work, "smarter" selects Opus (most capable). Default: the parent\'s model (extraction-only helpers default to Haiku).',
+                'Model selection: "same" uses the parent\'s model, "cheaper" and "smarter" select the provider’s cheap or strong model (Haiku or Opus on native Claude routes). Extraction helpers prefer the cheap model.',
             },
             capability_hint: {
               type: "string",
               enum: ["code", "math", "research", "vision", "fast", "long_context"],
               description:
                 "Route to a model suited for this capability type. Used when model_preference is absent. " +
-                '"code"/"fast" → Haiku, "research"/"math"/"vision"/"long_context" → Sonnet.',
+                '"code"/"fast" prefer the cheap model; other hints prefer the stronger model (Sonnet on native Claude routes).',
             },
             acp_agent_id: {
               type: "string",

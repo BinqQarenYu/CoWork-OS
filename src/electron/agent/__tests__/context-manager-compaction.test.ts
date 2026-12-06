@@ -8,6 +8,19 @@ import {
 import type { LLMMessage } from "../llm";
 
 describe("ContextManager.compactMessagesWithMeta", () => {
+  it.each([
+    ["gpt-4", 8_192],
+    ["azure/gpt-4", 8_192],
+    ["o1-pro", 200_000],
+    ["o1-pro-2025-03-19", 200_000],
+    ["o3-mini", 200_000],
+    ["openai/o3-mini-2025-01-31", 200_000],
+    ["o4-mini", 200_000],
+    ["openai/o4-mini-2025-04-16", 200_000],
+  ] as const)("keeps the published context window for saved %s selections", (model, limit) => {
+    expect(new ContextManager(model).getModelTokenLimit()).toBe(limit);
+  });
+
   it.each(["gpt-6.2-astra", "openai-codex/gpt-6.2-sol@high", "openai/gpt-6.2-sol"])(
     "keeps %s prompts within the model's published input cap",
     (model) => {
@@ -87,6 +100,10 @@ describe("ContextManager.compactMessagesWithMeta", () => {
 
   it("uses the generated catalogue windows for listed models", () => {
     const limit = (key: string) => new ContextManager(key).getModelTokenLimit();
+    expect(limit("gpt-4.1")).toBe(1_047_576);
+    expect(limit("gpt-4.1-mini")).toBe(1_047_576);
+    expect(limit("claude-haiku-5-5")).toBe(1_000_000);
+    expect(limit("anthropic/claude-sonnet-4.5")).toBe(200_000);
     expect(limit("glm-5.3")).toBe(1_000_000);
     expect(limit("deepseek-v4-flash")).toBe(1_048_576);
     expect(limit("minimax-m2.7")).toBe(204_800);

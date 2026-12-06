@@ -266,6 +266,10 @@ const AgentSecurityPanel = lazySettingsPanel(
   () => import("./AgentSecurityPanel"),
   "AgentSecurityPanel",
 );
+const LifecycleHooksPanel = lazySettingsPanel(
+  () => import("./LifecycleHooks/LifecycleHooksPanel"),
+  "LifecycleHooksPanel",
+);
 const EventTriggersPanel = lazySettingsPanel(
   () => import("./EventTriggersPanel"),
   "EventTriggersPanel",
@@ -424,6 +428,8 @@ interface SettingsProps {
   homeNextActionsEnabled: boolean;
   onHomeResearchVaultEnabledChange: (enabled: boolean) => void;
   onHomeNextActionsEnabledChange: (enabled: boolean) => void;
+  todayFeedEnabled: boolean;
+  onTodayFeedEnabledChange: (enabled: boolean) => void;
   costReceiptEnabled: boolean;
   onCostReceiptEnabledChange: (enabled: boolean) => void;
   subAgentStatsEnabled: boolean;
@@ -1181,7 +1187,6 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "exa",
         "keenable",
         "duckduckgo",
-        "google search",
       ],
       target: { tab: "aimodels", aiModelsSubTab: "search" },
     },
@@ -1594,6 +1599,8 @@ export function Settings({
   homeNextActionsEnabled,
   onHomeResearchVaultEnabledChange,
   onHomeNextActionsEnabledChange,
+  todayFeedEnabled,
+  onTodayFeedEnabledChange,
   costReceiptEnabled,
   onCostReceiptEnabledChange,
   subAgentStatsEnabled,
@@ -2249,6 +2256,7 @@ export function Settings({
         apiKey ||
         model ||
         baseUrl ||
+        value.reasoningEffort ||
         (cachedModels && cachedModels.length > 0) ||
         strongModelKey ||
         cheapModelKey ||
@@ -2262,6 +2270,7 @@ export function Settings({
           ...(apiKey ? { apiKey } : {}),
           ...(model ? { model } : {}),
           ...(baseUrl ? { baseUrl } : {}),
+          ...(value.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}),
           ...(cachedModels && cachedModels.length > 0 ? { cachedModels } : {}),
           ...(strongModelKey ? { strongModelKey } : {}),
           ...(cheapModelKey ? { cheapModelKey } : {}),
@@ -7638,6 +7647,7 @@ export function Settings({
                 value={piProvider}
                 onChange={(e) => {
                   setPiProvider(e.target.value);
+                  setPiApiKey("");
                   setPiModels([]);
                   setPiModel("");
                   loadPiModels(e.target.value);
@@ -9589,6 +9599,8 @@ export function Settings({
                   homeNextActionsEnabled={homeNextActionsEnabled}
                   onHomeResearchVaultEnabledChange={onHomeResearchVaultEnabledChange}
                   onHomeNextActionsEnabledChange={onHomeNextActionsEnabledChange}
+                  todayFeedEnabled={todayFeedEnabled}
+                  onTodayFeedEnabledChange={onTodayFeedEnabledChange}
                   costReceiptEnabled={costReceiptEnabled}
                   onCostReceiptEnabledChange={onCostReceiptEnabledChange}
                   subAgentStatsEnabled={subAgentStatsEnabled}
@@ -9682,6 +9694,13 @@ export function Settings({
                     description="Monitor Numbat runtime health, findings, rules, scans, and external-agent hooks."
                   >
                     <AgentSecurityPanel />
+                  </SystemSettingsSection>
+                  <SystemSettingsSection
+                    icon={<ShieldCheckIcon {...S} />}
+                    title="Lifecycle hooks"
+                    description="Approve the commands a workspace runs before or after the agent's tools, after file edits, and when a session finishes."
+                  >
+                    <LifecycleHooksPanel />
                   </SystemSettingsSection>
                 </div>
               ) : activeTab === "voice" ? (
