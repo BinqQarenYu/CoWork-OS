@@ -1,0 +1,11 @@
+--- a/src/renderer/components/Settings.tsx
++++ b/src/renderer/components/Settings.tsx
+@@ -1636,7 +1636,7 @@
+                 "triggers",
+               ].includes(initialTab as string)
+             ? "automations"
+-            : ["git", "connectors"].includes(initialTab as string)
++            : ["git", "connectors", "identity"].includes(initialTab as string)
+               ? "integrations"
+               : initialTab === "controlplane" || initialTab === "webaccess"
+                 ? "access"
