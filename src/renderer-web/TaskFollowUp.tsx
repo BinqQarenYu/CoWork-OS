@@ -9,6 +9,9 @@ type FollowUpReceipt = {
   state: "admitted" | "pending" | "unavailable";
 };
 
+const UNSTORED_KEY_WARNING =
+  "Browser storage is unavailable, so keep this page open until the host replies. Reloading would lose the request key needed to check this follow-up.";
+
 export function TaskFollowUp({
   taskId,
   workspaceId,
@@ -83,10 +86,12 @@ export function TaskFollowUp({
     };
     if (!request.message) return;
     const nextDraft = { message: request.message, pending: request };
-    writeFollowUpDraft(storageKey, nextDraft);
+    // If storage refuses the key, the follow-up still runs, but a reload before the
+    // reply would lose the only handle for checking its outcome.
+    const keyStored = writeFollowUpDraft(storageKey, nextDraft);
     setDraft(nextDraft);
     setBusy(true);
-    setNotice("");
+    setNotice(keyStored ? "" : UNSTORED_KEY_WARNING);
     setError("");
     try {
       const result = await transport.request<unknown>(
@@ -109,7 +114,8 @@ export function TaskFollowUp({
       } catch {
         // Keep the exact operation key and message for a deliberate retry.
       }
-      setError(cause instanceof Error ? cause.message : "The follow-up outcome is unknown.");
+      const failure = cause instanceof Error ? cause.message : "The follow-up outcome is unknown.";
+      setError(keyStored ? failure : `${failure} ${UNSTORED_KEY_WARNING}`);
     } finally {
       if (currentScope.current === storageKey) setBusy(false);
     }
@@ -194,12 +200,14 @@ function readFollowUpDraft(storageKey: string): FollowUpDraft {
   }
 }
 
-function writeFollowUpDraft(storageKey: string, draft: FollowUpDraft): void {
+/** Returns false when browser storage rejected the write; the in-memory draft still works. */
+function writeFollowUpDraft(storageKey: string, draft: FollowUpDraft): boolean {
   try {
     if (!draft.message && !draft.pending) window.sessionStorage.removeItem(storageKey);
     else window.sessionStorage.setItem(storageKey, JSON.stringify(draft));
+    return true;
   } catch {
-    // The in-memory draft remains usable if browser storage is disabled.
+    return false;
   }
 }
 
