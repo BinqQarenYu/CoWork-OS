@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { WebSessionBootstrap } from "../shared/host-api/contracts";
-import { BrowserHostTransport } from "./transport";
+import { BrowserHostTransport, WebTransportError } from "./transport";
 
 type PendingFollowUp = { key: string; message: string };
 type FollowUpDraft = { message: string; pending: PendingFollowUp | null };
@@ -11,6 +11,9 @@ type FollowUpReceipt = {
 
 const UNSTORED_KEY_WARNING =
   "Browser storage is unavailable, so keep this page open until the host replies. Reloading would lose the request key needed to check this follow-up.";
+
+/** Host refusals that, with no durable receipt, mean this attempt was not delivered. */
+const REFUSED_BEFORE_DELIVERY = new Set(["STALE_STATE", "INVALID_REQUEST", "NOT_ADMITTED"]);
 
 export function TaskFollowUp({
   taskId,
@@ -80,6 +83,8 @@ export function TaskFollowUp({
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!connected || !transport || busy) return;
+    // A fresh key has never been sent, so no earlier attempt can still be in flight for it.
+    const isFreshRequest = draft.pending === null;
     const request = draft.pending ?? {
       key: crypto.randomUUID(),
       message: draft.message.trim(),
@@ -103,6 +108,7 @@ export function TaskFollowUp({
       acceptReceipt(result, request);
     } catch (cause) {
       if (currentScope.current !== storageKey) return;
+      let receiptMissing = false;
       try {
         const result = await transport.request<unknown>("task.followUp.receipt", {
           taskId,
@@ -111,8 +117,21 @@ export function TaskFollowUp({
         });
         if (currentScope.current !== storageKey) return;
         if (acceptReceipt(result, request)) return;
+        receiptMissing = true;
       } catch {
         // Keep the exact operation key and message for a deliberate retry.
+      }
+      if (
+        isFreshRequest &&
+        receiptMissing &&
+        cause instanceof WebTransportError &&
+        REFUSED_BEFORE_DELIVERY.has(cause.code)
+      ) {
+        // The host refused this attempt and holds no receipt for the key: release it.
+        setDraft({ message: request.message, pending: null });
+        setNotice("");
+        setError(`${cause.message} The follow-up was not delivered. Edit it and send again.`);
+        return;
       }
       const failure = cause instanceof Error ? cause.message : "The follow-up outcome is unknown.";
       setError(keyStored ? failure : `${failure} ${UNSTORED_KEY_WARNING}`);
