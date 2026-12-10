@@ -91,6 +91,19 @@ export function getAutomationSubtabAvailability(
   };
 }
 
+/**
+ * The Automations settings tab is usable when at least one section is. Gating the whole
+ * tab on Routines alone hid sections such as Task Queue that the host does support.
+ */
+export function hasAnyAvailableAutomationSubtab(
+  isBrowserHost: boolean,
+  hasMethods: (...methods: string[]) => boolean,
+): boolean {
+  return AUTOMATION_SUBTABS.some(
+    ({ key }) => getAutomationSubtabAvailability(key, isBrowserHost, hasMethods).available,
+  );
+}
+
 export function getInitialAutomationSubtab(
   requested: string,
   isBrowserHost: boolean,

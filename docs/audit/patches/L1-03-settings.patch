@@ -1,0 +1,59 @@
+--- a/src/renderer/components/Settings.tsx
++++ b/src/renderer/components/Settings.tsx
+@@ -6,7 +6,9 @@
+ import {
+   AUTOMATION_SUBTAB_METHOD_REQUIREMENTS,
+   AutomationSubtabNavigation,
++  getAutomationSubtabAvailability,
+   getInitialAutomationSubtab,
++  hasAnyAvailableAutomationSubtab,
+   type AutomationSettingsSubTab,
+ } from "./AutomationSubtabNavigation";
+ import {
+@@ -9570,8 +9572,11 @@
+           <div className="settings-content">
+             <Suspense fallback={<div className="settings-loading">Loading settings...</div>}>
+               {window.coworkBrowserHost === true &&
+-              (!BROWSER_SETTINGS_METHODS[activeTab] ||
+-                !hasHostMethods(...BROWSER_SETTINGS_METHODS[activeTab]!)) ? (
++              (activeTab === "automations"
++                ? // Automations has its own per-section gate; block it only when no section works.
++                  !hasAnyAvailableAutomationSubtab(true, hasHostMethods)
++                : !BROWSER_SETTINGS_METHODS[activeTab] ||
++                  !hasHostMethods(...BROWSER_SETTINGS_METHODS[activeTab]!)) ? (
+                 <section className="settings-section" role="status">
+                   <h2>This setting is unavailable on this browser host</h2>
+                   <p className="settings-description">
+@@ -9860,6 +9865,23 @@
+                     onSelect={setActiveAutomationsSubTab}
+                   />
+                   <div className="more-channels-content">
++                    {!getAutomationSubtabAvailability(
++                      activeAutomationsSubTab,
++                      window.coworkBrowserHost === true,
++                      hasHostMethods,
++                    ).available ? (
++                      // Search results and deep links can select a section this host lacks.
++                      <p className="settings-description" role="status">
++                        {
++                          getAutomationSubtabAvailability(
++                            activeAutomationsSubTab,
++                            window.coworkBrowserHost === true,
++                            hasHostMethods,
++                          ).message
++                        }
++                      </p>
++                    ) : (
++                    <>
+                     {activeAutomationsSubTab === "routines" && (
+                       <RoutineSettingsPanel
+                         onOpenTask={onOpenTask}
+@@ -9898,6 +9920,8 @@
+                         }
+                       />
+                     )}
++                    </>
++                    )}
+                   </div>
+                 </div>
+               ) : activeTab === "addtools" ? (

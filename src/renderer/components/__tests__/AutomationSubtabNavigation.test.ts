@@ -6,6 +6,7 @@ import {
   AutomationSubtabNavigation,
   getAutomationSubtabAvailability,
   getInitialAutomationSubtab,
+  hasAnyAvailableAutomationSubtab,
   type AutomationSettingsSubTab,
 } from "../AutomationSubtabNavigation";
 
@@ -68,6 +69,14 @@ describe("Automation settings subtab availability", () => {
     ) as AutomationSettingsSubTab[]) {
       expect(getAutomationSubtabAvailability(tab, false, () => false).available).toBe(true);
     }
+  });
+
+  it("opens the parent tab when any section works, not only Routines", () => {
+    const queueOnly = withMethods(...AUTOMATION_SUBTAB_METHOD_REQUIREMENTS.queue);
+    expect(hasAnyAvailableAutomationSubtab(true, queueOnly)).toBe(true);
+    expect(getInitialAutomationSubtab("routines", true, queueOnly)).toBe("queue");
+    expect(hasAnyAvailableAutomationSubtab(true, () => false)).toBe(false);
+    expect(hasAnyAvailableAutomationSubtab(false, () => false)).toBe(true);
   });
 
   it("renders unsupported browser subtabs disabled with a visible desktop explanation", () => {
