@@ -815,6 +815,9 @@ function BrowserTaskComposer({
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!transport || !connected || submitting) return;
+    // A fresh key has never been sent, so a refusal of this attempt proves no task
+    // exists for it. A reused key may belong to an earlier attempt with an unknown outcome.
+    const isFreshRequest = draft.pending === null;
     const request: PendingTaskCreate = draft.pending ?? {
       key: crypto.randomUUID(),
       title: draft.title.trim(),
@@ -844,6 +847,18 @@ function BrowserTaskComposer({
       onCreated(result.taskId);
     } catch (error) {
       if (activeWorkspaceId.current !== request.workspaceId) return;
+      if (
+        isFreshRequest &&
+        error instanceof WebTransportError &&
+        error.code === "NOT_ADMITTED"
+      ) {
+        // Release the unused key and return the draft for editing.
+        const editableDraft = { title: request.title, prompt: request.prompt, pending: null };
+        saveTaskDraft(storageKey, editableDraft);
+        setDraft(editableDraft);
+        setNotice(`${error.message} The task was not started. Edit it and try again.`);
+        return;
+      }
       setNotice(
         errorMessage(error, "The task outcome is unknown. Retry with the same request key."),
       );
