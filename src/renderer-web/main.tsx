@@ -71,6 +71,9 @@ type PendingTaskCreate = {
 
 type BrowserTaskDraft = { title: string; prompt: string; pending: PendingTaskCreate | null };
 
+const UNSTORED_KEY_WARNING =
+  "Browser storage is unavailable, so keep this page open until the host replies. Reloading would lose the request key needed to check this task.";
+
 function endpoint(path: string): string {
   // document.baseURI retains a reverse-proxy prefix while moving from /app/
   // to the sibling /api/ route. The server validates that base independently.
@@ -826,10 +829,12 @@ function BrowserTaskComposer({
     };
     if (!request.title || !request.prompt) return;
     const pendingDraft = { ...draft, pending: request };
-    saveTaskDraft(storageKey, pendingDraft);
+    // If storage refuses the key, the request still runs, but a reload before the
+    // reply would lose the only handle for reconciling its outcome.
+    const keyStored = saveTaskDraft(storageKey, pendingDraft);
     setDraft(pendingDraft);
     setSubmitting(true);
-    setNotice("");
+    setNotice(keyStored ? "" : UNSTORED_KEY_WARNING);
     try {
       const result = await transport.request<unknown>(
         "task.create",
@@ -859,9 +864,11 @@ function BrowserTaskComposer({
         setNotice(`${error.message} The task was not started. Edit it and try again.`);
         return;
       }
-      setNotice(
-        errorMessage(error, "The task outcome is unknown. Retry with the same request key."),
+      const failure = errorMessage(
+        error,
+        "The task outcome is unknown. Retry with the same request key.",
       );
+      setNotice(keyStored ? failure : `${failure} ${UNSTORED_KEY_WARNING}`);
     } finally {
       setSubmitting(false);
     }
@@ -1343,15 +1350,17 @@ function readTaskDraft(storageKey: string, workspaceId: string): BrowserTaskDraf
   }
 }
 
-function saveTaskDraft(storageKey: string, draft: BrowserTaskDraft): void {
+/** Returns false when browser storage rejected the write; the in-memory draft still works. */
+function saveTaskDraft(storageKey: string, draft: BrowserTaskDraft): boolean {
   try {
     if (!draft.title && !draft.prompt && !draft.pending) {
       window.sessionStorage.removeItem(storageKey);
     } else {
       window.sessionStorage.setItem(storageKey, JSON.stringify(draft));
     }
+    return true;
   } catch {
-    // In-memory draft still works when browser storage is unavailable.
+    return false;
   }
 }
 
