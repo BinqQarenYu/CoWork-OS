@@ -225,7 +225,7 @@ describe("browser task methods", () => {
     expect(JSON.stringify(status)).not.toContain("private prompt");
   });
 
-  it("rejects missing workspaces and translates same-key conflicts", async () => {
+  it("rejects missing workspaces before admission and translates same-key conflicts", async () => {
     const taskCommands = commands();
     const unavailable = createBrowserTaskMethods({
       commands: taskCommands,
@@ -237,9 +237,11 @@ describe("browser task methods", () => {
       workspaceId: "missing",
     });
     await expect(unavailable["task.create"].handler(context, params)).rejects.toMatchObject({
-      code: "INVALID_REQUEST",
+      code: "NOT_ADMITTED",
+      retryable: false,
     });
     expect(taskCommands.createTaskIdempotent).not.toHaveBeenCalled();
+    expect(taskCommands.startAdmittedTask).not.toHaveBeenCalled();
 
     vi.mocked(taskCommands.createTaskIdempotent).mockRejectedValueOnce(
       new TaskAdmissionConflictError("request-12345678", "task-elsewhere"),

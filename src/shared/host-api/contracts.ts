@@ -107,6 +107,11 @@ export const WEB_ERROR_CODES = [
   "RATE_LIMITED",
   "OUTCOME_UNKNOWN",
   "INVALID_REQUEST",
+  /**
+   * The host refused this request before attempting admission, so this request created
+   * nothing. It says nothing about an earlier request that used the same operation key.
+   */
+  "NOT_ADMITTED",
   "INTERNAL_ERROR",
 ] as const;
 
