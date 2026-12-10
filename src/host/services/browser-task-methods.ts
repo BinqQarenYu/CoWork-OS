@@ -104,7 +104,9 @@ export function createBrowserTaskMethods(
         const request = params as CreateTaskRequest;
         const workspace = await sources.getWorkspace(request.workspaceId);
         if (!workspace || workspace.isTemp || isTempWorkspaceId(workspace.id)) {
-          throw new WebApplicationError("INVALID_REQUEST", "Workspace is unavailable.", 400);
+          // Raised before any admission attempt for this request. An earlier request with the
+          // same operation key may still have been admitted, so callers keep reconciling it.
+          throw new WebApplicationError("NOT_ADMITTED", "Workspace is unavailable.", 400);
         }
         if (request.assignedAgentRoleId) {
           const roleIsActive = await sources.isActiveAgentRole?.(request.assignedAgentRoleId);
