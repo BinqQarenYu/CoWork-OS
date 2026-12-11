@@ -234,6 +234,9 @@ export function buildSavedLLMSettings(
       ? validated.failoverPrimaryRetryCooldownSeconds
       : existingSettings.failoverPrimaryRetryCooldownSeconds,
     promptCaching: validated.promptCaching ?? existingSettings.promptCaching,
+    granularRouting: Object.prototype.hasOwnProperty.call(validated, "granularRouting")
+      ? validated.granularRouting
+      : existingSettings.granularRouting,
     modelMetadataAutoRefresh:
       validated.modelMetadataAutoRefresh ?? existingSettings.modelMetadataAutoRefresh,
     jev: normalizeJevSettings(validated.jev, existingSettings.jev),

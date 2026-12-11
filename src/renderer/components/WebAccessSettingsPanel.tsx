@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
-import { Globe, Copy, Check, ExternalLink, Link2, LogOut } from "lucide-react";
+import QRCode from "qrcode";
+import { Globe, Copy, Check, ExternalLink, Link2, LogOut, QrCode, RefreshCw, X } from "lucide-react";
 
 interface WebAccessConfig {
   enabled: boolean;
@@ -60,12 +61,25 @@ export const WebAccessSettingsPanel: React.FC = () => {
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [qrLink, setQrLink] = useState<SignInLink | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [accessQrVisible, setAccessQrVisible] = useState(true);
+  const [accessQrDataUrl, setAccessQrDataUrl] = useState<string | null>(null);
 
   useEffect(() => {
     if (!pairing) return;
     const timeout = setTimeout(() => setPairing(null), Math.max(0, pairing.expiresAt - Date.now()));
     return () => clearTimeout(timeout);
   }, [pairing]);
+
+  useEffect(() => {
+    if (!qrLink) return;
+    const timeout = setTimeout(() => {
+      setQrLink(null);
+      setQrDataUrl(null);
+    }, Math.max(0, qrLink.expiresAt - Date.now()));
+    return () => clearTimeout(timeout);
+  }, [qrLink]);
 
   useEffect(() => {
     loadSettings();
@@ -171,11 +185,82 @@ export const WebAccessSettingsPanel: React.FC = () => {
       await copySignInLink(result.link, "Sign-in link copied.");
     }, "Could not open the browser app.");
 
+  const renderQrDataUrl = async (targetUrl: string): Promise<string> =>
+    QRCode.toDataURL(targetUrl, {
+      width: 220,
+      margin: 2,
+      color: {
+        dark: "#000000",
+        light: "#ffffff",
+      },
+    });
+
+  useEffect(() => {
+    if (!accessQrVisible) {
+      setAccessQrDataUrl(null);
+      return;
+    }
+    const target =
+      config.publicOrigin?.trim() ||
+      (typeof window !== "undefined" && window.location.protocol.startsWith("http")
+        ? `${window.location.origin}/app/`
+        : appUrl);
+    let cancelled = false;
+    void renderQrDataUrl(target)
+      .then((dataUrl) => {
+        if (!cancelled) setAccessQrDataUrl(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setAccessQrDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accessQrVisible, appUrl, config.publicOrigin]);
+
+  useEffect(() => {
+    if (!status?.browserApplication || qrDataUrl || busy) return;
+    if (typeof (window as Any).electronAPI?.createWebAccessSignInLink !== "function") return;
+    let cancelled = false;
+    void (window as Any).electronAPI
+      .createWebAccessSignInLink()
+      .then(async (link: SignInLink) => {
+        if (cancelled) return;
+        const dataUrl = await renderQrDataUrl(link.url);
+        if (!cancelled) {
+          setQrLink(link);
+          setQrDataUrl(dataUrl);
+        }
+      })
+      .catch(() => {
+        // User can still trigger manually with Scan QR code
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [status?.browserApplication]);
+
   const copyLink = () =>
     runAction(async () => {
       const link: SignInLink = await (window as Any).electronAPI.createWebAccessSignInLink();
       await copySignInLink(link, "Sign-in link copied.");
     }, "Could not create a sign-in link.");
+
+  const showSignInQr = () =>
+    runAction(async () => {
+      const link: SignInLink = await (window as Any).electronAPI.createWebAccessSignInLink();
+      const dataUrl = await renderQrDataUrl(link.url);
+      setQrLink(link);
+      setQrDataUrl(dataUrl);
+      setNotice(
+        `QR code ready. Scan it once within ${secondsLeft(link.expiresAt)} seconds to sign in.`,
+      );
+    }, "Could not generate a QR code.");
+
+  const closeSignInQr = () => {
+    setQrLink(null);
+    setQrDataUrl(null);
+  };
 
   const signOutAll = () =>
     runAction(async () => {
@@ -228,6 +313,32 @@ export const WebAccessSettingsPanel: React.FC = () => {
           </label>
         </div>
 
+        {!config.enabled && accessQrDataUrl && (
+          <div className="settings-field">
+            <label>QR Code</label>
+            <div className="web-access-qr-card">
+              <img
+                src={accessQrDataUrl}
+                alt={`QR code for ${appUrl}`}
+                className="web-access-qr-image"
+              />
+              <div className="web-access-qr-meta">
+                <strong>Scan to open CoWork OS</strong>
+                <code>
+                  {config.publicOrigin?.trim() ||
+                    (typeof window !== "undefined" && window.location.protocol.startsWith("http")
+                      ? `${window.location.origin}/app/`
+                      : appUrl)}
+                </code>
+                <span className="settings-hint">
+                  Turn on <strong>Enable Web Access</strong> and{" "}
+                  <strong>Full app in the browser</strong> to generate one-use sign-in QR codes.
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
         {config.enabled && (
           <>
             <div className="settings-field">
@@ -243,7 +354,7 @@ export const WebAccessSettingsPanel: React.FC = () => {
 
             <div className="settings-field">
               <label>Access URL</label>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, flexWrap: "wrap" }}>
                 <code
                   style={{
                     padding: "4px 8px",
@@ -258,7 +369,30 @@ export const WebAccessSettingsPanel: React.FC = () => {
                 {status?.running && (
                   <span style={{ color: "var(--color-success)", fontSize: 11 }}>Running</span>
                 )}
+                <button
+                  type="button"
+                  className="settings-button small"
+                  onClick={() => setAccessQrVisible((prev) => !prev)}
+                >
+                  <QrCode size={12} />
+                  {accessQrVisible ? "Hide QR" : "Show QR"}
+                </button>
               </div>
+              {accessQrVisible && accessQrDataUrl && (
+                <div className="web-access-qr-card">
+                  <img
+                    src={accessQrDataUrl}
+                    alt={`QR code for ${accessUrl}`}
+                    className="web-access-qr-image"
+                  />
+                  <div className="web-access-qr-meta">
+                    <code>{accessUrl}</code>
+                    <span className="settings-hint">
+                      Scan to open the Web Access address in a browser.
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {config.token && (
@@ -344,6 +478,15 @@ export const WebAccessSettingsPanel: React.FC = () => {
                       <button
                         type="button"
                         className="settings-button"
+                        disabled={busy}
+                        onClick={() => void showSignInQr()}
+                      >
+                        <QrCode size={12} />
+                        Scan QR code
+                      </button>
+                      <button
+                        type="button"
+                        className="settings-button"
                         disabled={busy || signedInBrowsers === 0}
                         onClick={() => void signOutAll()}
                       >
@@ -351,6 +494,48 @@ export const WebAccessSettingsPanel: React.FC = () => {
                         Sign out all browsers
                       </button>
                     </div>
+                    {qrDataUrl && qrLink && (
+                      <div className="web-access-qr-card" role="status">
+                        <img
+                          src={qrDataUrl}
+                          alt={`One-use sign-in QR code for ${qrLink.appUrl}`}
+                          className="web-access-qr-image"
+                        />
+                        <div className="web-access-qr-meta">
+                          <strong>Scan with your phone or browser</strong>
+                          <code>{qrLink.appUrl}</code>
+                          <span className="settings-hint">
+                            One-use sign-in link &middot; Expires at{" "}
+                            {new Date(qrLink.expiresAt).toLocaleTimeString()}
+                          </span>
+                          {!config.publicOrigin && (
+                            <span className="settings-hint">
+                              Using local address. Set a <strong>Public HTTPS address</strong> below
+                              to sign in from a phone on another device.
+                            </span>
+                          )}
+                          <div className="web-access-actions">
+                            <button
+                              type="button"
+                              className="settings-button small"
+                              disabled={busy}
+                              onClick={() => void showSignInQr()}
+                            >
+                              <RefreshCw size={12} />
+                              Refresh QR
+                            </button>
+                            <button
+                              type="button"
+                              className="settings-button small"
+                              onClick={closeSignInQr}
+                            >
+                              <X size={12} />
+                              Hide
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                     <div className="web-access-app-meta">
                       <code>{appUrl}</code> &middot;{" "}
                       {signedInBrowsers === 1

@@ -96,6 +96,8 @@ import {
   type LLMRoutingRuntimeState,
   type LLMRoutingReason,
   type LLMRoutingFallbackStep,
+  type TaskGranularityTier,
+  type GranularRouteSlot,
   type RuntimeToolMetadata,
   type HumanInputPolicy,
   type CustomSkill,
@@ -282,6 +284,14 @@ import {
   resolveProviderRetryDelayMs,
 } from "./llm/provider-error-classifier";
 import { getOllamaEffectiveContextWindow } from "./llm/ollama-provider";
+import {
+  GranularCircuitBreaker,
+  normalizeGranularRoutingConfig,
+  resolveGranularRoutePlan,
+  sharedGranularCircuitBreaker,
+  trimRequestForMicroGranular,
+  type GranularRouteCandidate,
+} from "./llm/granular-router";
 import {
   getProviderImageCaps,
   loadImageFromFile,
@@ -1500,6 +1510,11 @@ export class TaskExecutor {
   private slashBatchExternalConfirmGranted = false;
   private currentToolBatchGroupId: string | null = null;
   private canvasEvidenceObserved = false;
+  private granularCircuitBreaker?: GranularCircuitBreaker;
+
+  private getGranularCircuitBreaker(): GranularCircuitBreaker {
+    return this.granularCircuitBreaker ?? sharedGranularCircuitBreaker;
+  }
 
   // Deep work / progress journaling
   private journalIntervalHandle?: ReturnType<typeof setInterval>;
@@ -10576,6 +10591,23 @@ ${transcript}
       : undefined;
 
     try {
+      const llmSettings = this.cachedLlmSettings ?? LLMProviderFactory.loadSettings?.();
+      const granularEnabled =
+        llmSettings?.granularRouting?.enabled === true &&
+        !phaseRouting &&
+        this.modelSelectionConfig?.()?.modelPinned !== true;
+
+      if (granularEnabled && llmSettings) {
+        return await this.dispatchWithGranularRouting(
+          request,
+          timeoutMs,
+          operation,
+          llmSettings,
+          requestAbort.signal,
+          streamOptions,
+        );
+      }
+
       const normalizedMessages = assertNormalizedTurnTranscript(request.messages, (message) =>
         this.emitEvent("log", { message }),
       );
@@ -10598,6 +10630,198 @@ ${transcript}
     } finally {
       parentSignal.removeEventListener("abort", onParentAbort);
     }
+  }
+
+  private resolveGranularCandidateProvider(candidate: GranularRouteCandidate): LLMProvider {
+    const canReuseActive =
+      this.provider &&
+      this.provider.type === candidate.providerType &&
+      this.modelId === candidate.modelId &&
+      !candidate.providerConfigOverrides?.ollamaNumCtxCap;
+    if (canReuseActive) {
+      return this.provider;
+    }
+    return LLMProviderFactory.createProvider({
+      type: candidate.providerType,
+      model: candidate.modelId,
+      ...candidate.providerConfigOverrides,
+    });
+  }
+
+  private async dispatchWithGranularRouting(
+    request: Omit<LLMRequest, "signal">,
+    timeoutMs: number,
+    operation: string,
+    llmSettings: ReturnType<typeof LLMProviderFactory.loadSettings>,
+    signal: AbortSignal,
+    streamOptions?: {
+      suppressUnexecutedToolCallText?: boolean;
+      fallbackText?: string;
+      suppressStreaming?: boolean;
+    },
+  ): Promise<Any> {
+    const breaker = this.getGranularCircuitBreaker();
+    const granularConfig = normalizeGranularRoutingConfig(llmSettings.granularRouting);
+    const plan = resolveGranularRoutePlan(llmSettings, request, operation, {
+      isVerification: this.isVerificationTaskRoute?.(),
+      circuitBreaker: breaker,
+    });
+
+    if (plan.candidates.length === 0) {
+      const normalizedMessages = assertNormalizedTurnTranscript(request.messages, (message) =>
+        this.emitEvent("log", { message }),
+      );
+      const response = await withTimeout(
+        this.provider.createMessage({
+          ...request,
+          messages: normalizedMessages,
+          model: this.modelId,
+          signal,
+        }),
+        timeoutMs,
+        operation,
+        () => this.abortController.abort(),
+      );
+      if (response && !response.usage) {
+        this.recordLlmTurnWithoutUsage();
+      }
+      return response;
+    }
+
+    const fallbackChain: LLMRoutingFallbackStep[] = [];
+    let lastError: Any;
+
+    for (let idx = 0; idx < plan.candidates.length; idx++) {
+      const candidate = plan.candidates[idx];
+      if (signal.aborted) {
+        throw new Error("Request cancelled");
+      }
+
+      const candidateRequest = candidate.trimContext
+        ? trimRequestForMicroGranular(request)
+        : request;
+      const normalizedMessages = assertNormalizedTurnTranscript(
+        candidateRequest.messages,
+        (message) => this.emitEvent("log", { message }),
+      );
+
+      let candidateProvider: LLMProvider;
+      try {
+        candidateProvider = this.resolveGranularCandidateProvider(candidate);
+      } catch (initErr: Any) {
+        lastError = initErr;
+        fallbackChain.push({
+          providerType: candidate.providerType,
+          modelKey: candidate.modelId,
+          reason: "provider_outage",
+          attemptedAt: Date.now(),
+          success: false,
+          error: initErr?.message || String(initErr),
+        });
+        continue;
+      }
+
+      const routeReason: LLMRoutingReason =
+        idx > 0
+          ? "quota"
+          : candidate.slot === "ollama-cloud" && plan.tier === "MICRO_GRANULAR"
+            ? "granular_offload"
+            : plan.geminiInCooldown
+              ? "quota"
+              : "automatic_execution";
+
+      this.emitRoutingState?.({
+        activeProvider: candidate.providerType,
+        activeModel: candidate.modelId,
+        routeReason,
+        fallbackOccurred: idx > 0 || plan.geminiInCooldown,
+        fallbackChain: [...fallbackChain],
+        granularityTier: plan.tier,
+        activeRouteSlot: candidate.slot,
+        geminiCooldownUntil: breaker.getGeminiCooldownUntil(),
+      });
+
+      try {
+        if (candidate.slot === "gemini") {
+          await breaker.waitForGeminiPacing(granularConfig.geminiMinIntervalMs, signal);
+        }
+
+        const shouldStream =
+          candidateProvider.type === "azure" && !streamOptions?.suppressStreaming;
+        const onStreamProgress: StreamProgressCallback | undefined = shouldStream
+          ? this.createLlmStreamingProgressHandler(streamOptions)
+          : undefined;
+
+        const response = await withTimeout(
+          candidateProvider.createMessage({
+            ...candidateRequest,
+            messages: normalizedMessages,
+            model: candidate.modelId,
+            signal,
+            ...(onStreamProgress ? { onStreamProgress } : {}),
+          }),
+          timeoutMs,
+          operation,
+          () => this.abortController.abort(),
+        );
+
+        if (response && !response.usage) {
+          this.recordLlmTurnWithoutUsage();
+        }
+        if (idx > 0) {
+          fallbackChain.push({
+            providerType: candidate.providerType,
+            modelKey: candidate.modelId,
+            reason: routeReason,
+            attemptedAt: Date.now(),
+            success: true,
+          });
+          this.emitRoutingState?.({
+            activeProvider: candidate.providerType,
+            activeModel: candidate.modelId,
+            routeReason,
+            fallbackOccurred: true,
+            fallbackChain: [...fallbackChain],
+            granularityTier: plan.tier,
+            activeRouteSlot: candidate.slot,
+            geminiCooldownUntil: breaker.getGeminiCooldownUntil(),
+          });
+        }
+        return response;
+      } catch (err: Any) {
+        lastError = err;
+        const isAbort = err?.name === "AbortError" || err?.message === "Request cancelled";
+        if (isAbort || signal.aborted) {
+          throw err;
+        }
+
+        const reason = this.getRetryRouteReason(err);
+        if (candidate.slot === "gemini") {
+          breaker.recordGeminiFailure(err, granularConfig.geminiCooldownSeconds);
+        }
+
+        fallbackChain.push({
+          providerType: candidate.providerType,
+          modelKey: candidate.modelId,
+          reason,
+          attemptedAt: Date.now(),
+          success: false,
+          error: err?.message || String(err),
+        });
+
+        const hasMoreCandidates = idx < plan.candidates.length - 1;
+        if (!hasMoreCandidates) {
+          throw err;
+        }
+
+        logger.warn(
+          `${this.logTag}[GranularRouter] ${candidate.slot} (${candidate.providerType}/${candidate.modelId}) failed ` +
+            `(${reason}); failing over to ${plan.candidates[idx + 1].slot}`,
+        );
+      }
+    }
+
+    throw lastError || new Error("All granular routing candidates failed");
   }
 
   /**
@@ -42726,10 +42950,15 @@ Return ONLY a JSON object:
   }
 
   private emitRoutingState(overrides?: {
+    activeProvider?: LLMProviderType;
+    activeModel?: string;
     routeReason?: LLMRoutingReason;
     fallbackChain?: LLMRoutingFallbackStep[];
     fallbackOccurred?: boolean;
     manualOverride?: boolean;
+    granularityTier?: TaskGranularityTier;
+    activeRouteSlot?: GranularRouteSlot;
+    geminiCooldownUntil?: number;
   }): void {
     const settings = this.cachedLlmSettings ?? LLMProviderFactory.loadSettings();
     const route = RuntimeVisibilityService.buildRoutingState(settings, {
@@ -42744,13 +42973,18 @@ Return ONLY a JSON object:
     });
     const state: LLMRoutingRuntimeState = {
       ...route,
-      activeProvider: this.provider?.type || route.activeProvider,
-      activeModel: this.modelId || route.activeModel,
-      profileHint: this.getEffectiveModelProfile(),
+      activeProvider: overrides?.activeProvider || this.provider?.type || route.activeProvider,
+      activeModel: overrides?.activeModel || this.modelId || route.activeModel,
+      profileHint: this.llmProfileUsed || route.profileHint,
       routeReason: overrides?.routeReason || route.routeReason,
       fallbackChain: overrides?.fallbackChain || route.fallbackChain,
       fallbackOccurred: overrides?.fallbackOccurred ?? route.fallbackOccurred,
       manualOverride: overrides?.manualOverride ?? this.hasExplicitTaskRouteOverride(),
+      ...(overrides?.granularityTier ? { granularityTier: overrides.granularityTier } : {}),
+      ...(overrides?.activeRouteSlot ? { activeRouteSlot: overrides.activeRouteSlot } : {}),
+      ...(overrides?.geminiCooldownUntil !== undefined
+        ? { geminiCooldownUntil: overrides.geminiCooldownUntil }
+        : {}),
       updatedAt: Date.now(),
     };
     this.lastRoutingState = state;

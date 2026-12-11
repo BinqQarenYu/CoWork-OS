@@ -45,7 +45,8 @@ export interface LLMProviderConfig {
   awsProfile?: string;
   // Ollama-specific
   ollamaBaseUrl?: string;
-  ollamaApiKey?: string; // Optional API key for remote Ollama servers
+  ollamaApiKey?: string;
+  ollamaNumCtxCap?: number; // Optional API key for remote Ollama servers
   // Gemini-specific
   geminiApiKey?: string;
   // OpenRouter-specific

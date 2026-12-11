@@ -174,6 +174,12 @@ import { formatChatTranscriptForPrompt, prefetchTranscriptUsers } from "./gatewa
 import { getUpdatePrompt, setUpdatePromptAnchor, updateManager } from "./updater";
 import { importProcessEnvToSettings, migrateEnvToSettings } from "./utils/env-migration";
 import {
+  applyBelowNormalProcessPriority,
+  sampleHostResourcePressure,
+  shouldDeferBackgroundWork,
+} from "./utils/host-resource-monitor";
+import { runStorageHygieneSweep } from "./storage/storage-hygiene";
+import {
   TEMP_WORKSPACE_ID,
   TEMP_WORKSPACE_ROOT_DIR_NAME,
   IPC_CHANNELS,
@@ -2402,6 +2408,7 @@ if (isMacSafeStorageMigrationWorker) {
       installMcpInstallConfirmationHandler();
       const startupStartedAt = Date.now();
       startupLaneStartedAt = startupStartedAt;
+      applyBelowNormalProcessPriority();
       logStartupLane("blocking_startup", { event: "start" });
       const logPhase = (name: string, phaseStartedAt: number): void => {
         logger.debug(`Startup phase "${name}" completed in ${Date.now() - phaseStartedAt} ms`);
@@ -4090,6 +4097,15 @@ if (isMacSafeStorageMigrationWorker) {
           let coreDistillRunning = false;
           const runCoreDistill = async () => {
             if (coreDistillRunning) return;
+            const pressure = await sampleHostResourcePressure(getUserDataDir());
+            if (shouldDeferBackgroundWork(pressure)) {
+              logger.info("Deferring core memory distillation due to host resource pressure", {
+                stressLevel: pressure.stressLevel,
+                ramPercent: pressure.ramPercent,
+                cpuPercent: pressure.cpuPercent,
+              });
+              return;
+            }
             coreDistillRunning = true;
             try {
               await runCoreMemoryCleanup();
@@ -4108,6 +4124,11 @@ if (isMacSafeStorageMigrationWorker) {
             }
           };
           deferStartupTask("core-memory-distill", runCoreDistill);
+          deferStartupTask("storage-hygiene", async () => {
+            const pressure = await sampleHostResourcePressure(getUserDataDir());
+            if (shouldDeferBackgroundWork(pressure)) return;
+            await runStorageHygieneSweep({ userDataDir: getUserDataDir() });
+          });
           coreMemoryDistillTimer = setInterval(
             () => {
               void runCoreDistill();

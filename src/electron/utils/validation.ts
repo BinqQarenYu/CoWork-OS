@@ -1188,6 +1188,24 @@ export const PromptCachingSettingsSchema = z
   })
   .optional();
 
+export const GranularRoutingSettingsSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    granularOffloadTokenThreshold: z.number().int().min(200).max(32000).optional(),
+    heavyContextTokenThreshold: z.number().int().min(4000).max(200000).optional(),
+    ollamaCloudModel: z.string().max(200).optional(),
+    geminiStandardModel: z.string().max(200).optional(),
+    geminiHeavyModel: z.string().max(200).optional(),
+    geminiMinIntervalMs: z.number().int().min(0).max(60000).optional(),
+    geminiCooldownSeconds: z.number().int().min(0).max(3600).optional(),
+    deepseekEscalationEnabled: z.boolean().optional(),
+    deepseekRoutineModel: z.string().max(200).optional(),
+    deepseekHeavyModel: z.string().max(200).optional(),
+    ollamaLocalModel: z.string().max(200).optional(),
+    ollamaLocalNumCtxCap: z.number().int().min(2048).max(131072).optional(),
+  })
+  .optional();
+
 export const LLMSettingsSchema = z.object({
   providerType: LLMProviderTypeSchema,
   modelKey: z.string().max(200),
@@ -1202,6 +1220,7 @@ export const LLMSettingsSchema = z.object({
     .optional(),
   failoverPrimaryRetryCooldownSeconds: z.number().int().min(0).max(3600).optional(),
   promptCaching: PromptCachingSettingsSchema,
+  granularRouting: GranularRoutingSettingsSchema,
   modelMetadataAutoRefresh: z.boolean().optional(),
   jev: JevSettingsSchema,
   anthropic: AnthropicSettingsSchema,

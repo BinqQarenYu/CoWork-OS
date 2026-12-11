@@ -79,6 +79,7 @@ import type {
   AgentConfig,
   AzureReasoningEffort,
   CustomProviderConfig,
+  GranularRoutingConfig,
   LLMReasoningEffort,
   OpenAIReasoningEffort,
   LlmProfile,
@@ -1036,6 +1037,7 @@ export interface LLMSettings {
   fallbackProviders?: LLMProviderFallbackConfig[];
   failoverPrimaryRetryCooldownSeconds?: number;
   promptCaching?: PromptCachingSettings;
+  granularRouting?: GranularRoutingConfig;
   /** Opt-in daily refresh of model prices/limits from models.dev (one anonymous GET per day). */
   modelMetadataAutoRefresh?: boolean;
   jev?: JevSettingsData;
@@ -2561,6 +2563,8 @@ export class LLMProviderFactory {
       ollamaBaseUrl:
         overrideConfig?.ollamaBaseUrl || settings.ollama?.baseUrl || "http://localhost:11434",
       ollamaApiKey: normalizeSecret(overrideConfig?.ollamaApiKey) || settings.ollama?.apiKey,
+      ollamaNumCtxCap:
+        overrideConfig?.ollamaNumCtxCap ?? settings.granularRouting?.ollamaLocalNumCtxCap,
       // Gemini config - from settings only
       geminiApiKey: normalizeSecret(overrideConfig?.geminiApiKey) || settings.gemini?.apiKey,
       // OpenRouter config - from settings only

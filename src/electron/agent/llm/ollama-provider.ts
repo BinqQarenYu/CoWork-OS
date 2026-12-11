@@ -170,6 +170,7 @@ export class OllamaProvider implements LLMProvider {
   private baseUrl: string;
   private diagnosticFetch?: ProviderDiagnosticFetch;
   private apiKey?: string;
+  private readonly explicitNumCtxCap?: number;
   private readonly profileByModel = new Map<string, Promise<OllamaModelProfile>>();
   private readonly textToolCallFallback: boolean;
 
@@ -177,6 +178,12 @@ export class OllamaProvider implements LLMProvider {
     this.baseUrl = config.ollamaBaseUrl || "http://localhost:11434";
     this.diagnosticFetch = config.diagnosticFetch;
     this.apiKey = config.ollamaApiKey;
+    this.explicitNumCtxCap =
+      typeof config.ollamaNumCtxCap === "number" &&
+      Number.isFinite(config.ollamaNumCtxCap) &&
+      config.ollamaNumCtxCap >= MIN_OLLAMA_NUM_CTX
+        ? Math.floor(config.ollamaNumCtxCap)
+        : undefined;
     this.textToolCallFallback =
       options.textToolCallFallback ?? isTextToolCallFallbackEnabledByDefault("ollama");
 
@@ -273,11 +280,19 @@ export class OllamaProvider implements LLMProvider {
       let response = await postChat();
       let retriedWithoutThink = false;
       let retriedWithTextProtocol = false;
+      let retriedOnCpu = false;
 
       // Each compatibility retry runs at most once; any other failure is final.
       while (!response.ok) {
         const error = await response.text();
         if (
+          !retriedOnCpu &&
+          response.status >= 500 &&
+          /out-of-memory|vulkan|pinned memory|allocate buffer/i.test(error)
+        ) {
+          retriedOnCpu = true;
+          (requestBody.options as Record<string, unknown>).num_gpu = 0;
+        } else if (
           !retriedWithoutThink &&
           requestBody.think === false &&
           isUnsupportedThinkingResponse(response.status, error)
@@ -354,11 +369,19 @@ export class OllamaProvider implements LLMProvider {
     return pending;
   }
 
+  private resolveEffectiveNumCtxCap(model: string): number {
+    // :cloud models run remotely on Ollama Cloud and don't consume local 4 GB VRAM.
+    if (String(model || "").trim().toLowerCase().endsWith(":cloud")) {
+      return resolveOllamaNumCtxCap();
+    }
+    return this.explicitNumCtxCap ?? resolveOllamaNumCtxCap();
+  }
+
   private async lookupModelProfile(
     model: string,
     headers: Record<string, string>,
   ): Promise<OllamaModelProfile> {
-    const cap = resolveOllamaNumCtxCap();
+    const cap = this.resolveEffectiveNumCtxCap(model);
     let effective = cap;
     let thinkingAlwaysOn = false;
     try {

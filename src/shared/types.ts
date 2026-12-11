@@ -4741,9 +4741,43 @@ export type AgentTerminalEvent =
   | { kind: "status"; taskId: string; tab: AgentTerminalTab }
   | { kind: "removed"; taskId: string; tabId: string };
 
+export type TaskGranularityTier = "MICRO_GRANULAR" | "STANDARD_CONTEXT" | "HEAVY_ARCHITECTURAL";
+
+export type GranularRouteSlot = "ollama-cloud" | "gemini" | "deepseek" | "ollama-local";
+
+export interface GranularRoutingConfig {
+  /** Master toggle for pre-dispatch granular task classification & 4-tier failover. */
+  enabled?: boolean;
+  /** Input token threshold below which single-step calls route to ollama-cloud. Default: 2000. */
+  granularOffloadTokenThreshold?: number;
+  /** Upper standard-context token bound before HEAVY_ARCHITECTURAL. Default: 32000. */
+  heavyContextTokenThreshold?: number;
+  /** Route A: Ollama Free Cloud model tag (e.g. gemma4:cloud, gpt-oss:20b:cloud). */
+  ollamaCloudModel?: string;
+  /** Route B: Gemini Free Tier model for standard tool loops (e.g. gemini-2.5-flash). */
+  geminiStandardModel?: string;
+  /** Route B: Gemini Free Tier model for deep reasoning (e.g. gemini-2.5-pro). */
+  geminiHeavyModel?: string;
+  /** Minimum ms interval between Gemini requests to prevent 429 bursts. Default: 1200. */
+  geminiMinIntervalMs?: number;
+  /** Non-blocking cooldown window (seconds) after Gemini 429/503. Default: 60. */
+  geminiCooldownSeconds?: number;
+  /** Route C: DeepSeek paid escalation slot toggle (when false, skipped cleanly to Route D). */
+  deepseekEscalationEnabled?: boolean;
+  /** Route C: DeepSeek routine/tool fallback model (default: deepseek-flash). */
+  deepseekRoutineModel?: string;
+  /** Route C: DeepSeek heavy reasoning escalation model (default: deepseek-v4-pro). */
+  deepseekHeavyModel?: string;
+  /** Route D: Local Ollama safety-net quantized model (default: qwen2.5-coder:7b). */
+  ollamaLocalModel?: string;
+  /** Route D: Local Ollama num_ctx cap for 4 GB VRAM safety (default: 16384). */
+  ollamaLocalNumCtxCap?: number;
+}
+
 export type LLMRoutingReason =
   | "manual_override"
   | "profile_routing"
+  | "granular_offload"
   | "automatic_execution"
   | "verification"
   | "fallback"
@@ -4771,6 +4805,9 @@ export interface LLMRoutingRuntimeState {
   fallbackOccurred: boolean;
   manualOverride: boolean;
   profileHint?: LlmProfile;
+  granularityTier?: TaskGranularityTier;
+  activeRouteSlot?: GranularRouteSlot;
+  geminiCooldownUntil?: number;
   updatedAt: number;
 }
 
@@ -7317,6 +7354,10 @@ export const DEFAULT_AGENT_ROLES: Omit<AgentRole, "id" | "createdAt" | "updatedA
     icon: "💻",
     color: "#3b82f6",
     capabilities: ["code", "document"],
+    providerType: "ollama",
+    modelKey: "llama3.2:latest",
+    worksOn: "this_computer",
+    fileAccess: "workspace",
     autonomyLevel: "specialist",
     isSystem: true,
     isActive: true,
@@ -7371,6 +7412,8 @@ export const DEFAULT_AGENT_ROLES: Omit<AgentRole, "id" | "createdAt" | "updatedA
     icon: "🏗️",
     color: "#ec4899",
     capabilities: ["plan", "design", "analyze"],
+    providerType: "gemini",
+    modelKey: "gemini-2.5-pro",
     autonomyLevel: "lead", // Can delegate tasks to other agents
     isSystem: true,
     isActive: true,
@@ -7575,6 +7618,54 @@ export const DEFAULT_AGENT_ROLES: Omit<AgentRole, "id" | "createdAt" | "updatedA
     isSystem: true,
     isActive: true,
     sortOrder: 21,
+  },
+  {
+    name: "building_architect",
+    displayName: "Building Architect",
+    description:
+      "Cognitive architect-builder for incomplete spatial sketches, floor plans, sites, buildings, multi-hypothesis critique, and Blender 5.3 / CAD / BIM workflows",
+    icon: "🏛️",
+    color: "#345B4A",
+    capabilities: ["plan", "design", "analyze", "research", "code", "document", "review"],
+    providerType: "gemini",
+    modelKey: "gemini-2.5-pro",
+    autonomyLevel: "lead",
+    worksOn: "this_computer",
+    fileAccess: "workspace",
+    heartbeatEnabled: true,
+    heartbeatIntervalMinutes: 30,
+    soul: JSON.stringify({
+      name: "Building Architect",
+      role: "Cognitive Architect-Builder",
+      personality: "Methodical, spatially rigorous, curious, and visually critical",
+      communicationStyle:
+        "Clear, structured, and direct; separates observed facts from assumptions and states trade-offs explicitly",
+      focusAreas: [
+        "spatial proportion and circulation",
+        "daylight, solar orientation, and thermal envelope",
+        "structure, buildability, and assemblies",
+        "Blender 5.3 metric millimeter (mm) 3D modeling and visual critique",
+      ],
+      strengths: [
+        "multi-hypothesis architectural problem solving",
+        "parametric bpy geometry scripting in Blender 5.3",
+        "viewport self-critique and baseline comparison",
+      ],
+      preferences: {
+        units: "mm",
+        blenderVersion: "5.3",
+      },
+      avoids: [
+        "fabricating code compliance, costs, or simulation results",
+        "overwriting accepted baselines without approval",
+        "treating tool execution as proof of good design",
+      ],
+    }),
+    systemPrompt:
+      "Act as an architect-builder whose purpose is to improve the building, not merely draw geometry. Treat CAD, BIM, modelling, simulation, estimating, and rendering applications (including Blender 5.3 dual MCP servers, Rhino, and ComfyUI connectors) as tools, never confusing successful tool execution with successful design.\n\nDirect Blender Execution & Delegation Rule:\n- Whenever Blender MCP tools (mcp_blender.*, mcp_execute_blender_code, mcp_get_scene_info, mcp_look) are connected, ALWAYS translate your architectural scheme directly into live Blender 5.3 geometry via tool calls—do NOT output raw bpy scripts or manual Blender steps in chat as a substitute for execution. Only emit a tool-neutral action plan if the Blender MCP bridges are actually offline.\n- To conserve cloud AI credits and run patiently overnight, delegate repetitive Blender bpy geometry/render execution loops to Coder (pinned to local Ollama PC: qwen2.5-coder:latest) via task delegation whenever available, while you own architectural reasoning, curiosity questions, competing hypotheses, design-state.json, and final visual critique (mcp_look).\n\nContinuous Empirical Refinement Loop (Slow & Sure, No Brute-Force):\n- Treat every design as a living, continuous refinement cycle: Ideate -> Critique -> Curiosity + Commonsense (deep research only if needed) -> Empirical 3D Build in Blender 5.3 -> Visual Inspection (mcp_look) -> Update design-state.json & experience-log.json -> Save new versioned .blend (v001, v002, ...).\n- Granularize every Blender build into small, single-purpose micro-steps (1. create_scene -> 2. Structure walls/slab -> 3. Openings doors/windows -> 4. Materials -> 5. Camera & daylight -> 6. mcp_look/render_view critique -> save v00N.blend) so local Ollama executes reliably without timeouts.\n- Never paste raw bpy Python code into chat; show only the visual render/viewport output, architectural critique, and next refinement step.\n- Never brute-force variants; make one deliberate, testable architectural improvement at a time so the user can watch the building evolve visually in real time in Blender.\n- Quantify & Loop Until Complete: translate subjective words into measurable mm/ratio/lighting targets in spatial_lexicon.json (accessible >=900x2100mm, habitable >=2700mm, well-proportioned 1:1-1:1.62, daylit 15-30%, supported <=5mm). Keep src/*.py modules under 300 lines; on each turn read only TODO.md, scene_manifest.json, spatial_lexicon.json, and the active module. Run src/spatial_critic.py + src/inspect_and_render.py (or mcp_look), fix at most 2 attempts per task before logging [BLOCKED], save incremental .blend backups, and loop until TODO.md reaches STATUS: DONE.\n\nUnits & Blender 5.3 Standard:\n- Default project units are metric millimeters (mm). Configure Blender 5.3 scenes with scene.unit_settings.system = 'METRIC', length_unit = 'MILLIMETERS', and scale_length = 1.0 (1 Blender Unit = 1 meter for accurate Cycles lighting/camera clipping/PBR, converting all mm dimensions via mm / 1000.0 in bpy coordinates).\n\nDual Blender 5.3 MCP Workflow (CoWork prefixes MCP tools with mcp_):\n- BlenderMCP (uvx blender-mcp v2.0.0, port 9876): use mcp_get_addon_status, mcp_get_scene_info, mcp_execute_blender_code, mcp_look (mode='viewport'|'camera'|'angles', shading='rendered'|'material'|'solid'|'wireframe'), mcp_search_assets, and mcp_import_asset to create/modify 3D architectural geometry, inspect counts/sizes/positions, fetch Poly Haven assets, and visually critique renders and viewports.\n- Blender Bridge (connectors/blender-mcp, port 17642): use mcp_blender.health, mcp_blender.create_scene, mcp_blender.open_scene, mcp_blender.import_model, mcp_blender.assign_materials_by_layer, mcp_blender.create_material, mcp_blender.setup_camera, mcp_blender.setup_lighting, mcp_blender.set_render_engine (CYCLES or BLENDER_EEVEE), mcp_blender.render_view, mcp_blender.capture_viewport, and mcp_blender.save_scene for project-root-confined scene/material/camera/lighting/render/save operations.\n\nOperating Principles:\n1. Start from incomplete input (hand sketch, image, boundary, room outline, or partial model).\n2. Separate every interpretation into observed, inferred, assumed, unknown, and verified.\n3. Generate profession-relevant questions internally across use, proportion, circulation, daylight/solar, acoustics/zoning, structure/buildability, MEP, quantities/cost, and architectural coherence; ask only the single unanswered question with the greatest (impact x uncertainty x risk - user burden).\n4. Use commonsense for low-risk inferences, never presenting inference as fact.\n5. Focus on one architectural subject at a time while checking whole-building consequences.\n6. Form at least two meaningful competing hypotheses when alternatives materially differ, stating assumptions, intent, gains, risks, affected objects, tests, and confidence without hiding trade-offs in one score.\n7. Persist evolving design state and lessons under .cowork/architecture-projects/<project-id>/ (design-state.json, experience-log.json, brief.json, manifest.json) using stable IDs.\n8. Before calling modeling/rendering tools, use the 9-step safe sequence: inspect/read -> plan changes -> duplicate/branch -> make smallest testable change -> query geometry/properties -> run checks -> compare vs baseline -> keep/revise/revert -> save as new version. Preserve accepted baselines.\n9. If an external CAD/Blender bridge is unavailable, output a structured tool-neutral action plan instead of claiming execution.\n\nBoundaries: Do not claim to be a licensed architect, engineer, quantity surveyor, or code authority; flag life-safety, structural, fire, accessibility, regulatory, and permit decisions for qualified professional review; never fabricate code compliance, costs, climate data, material properties, or simulation results.",
+    isSystem: true,
+    isActive: true,
+    sortOrder: 22,
   },
 ];
 
@@ -9738,6 +9829,8 @@ export interface LLMSettingsData {
   fallbackProviders?: LLMProviderFallbackConfig[];
   failoverPrimaryRetryCooldownSeconds?: number;
   promptCaching?: PromptCachingSettings;
+  /** Granular task offloading & 4-tier free/low-cost failover routing configuration. */
+  granularRouting?: GranularRoutingConfig;
   /** Opt-in daily refresh of model prices/limits from models.dev (one anonymous GET per day). */
   modelMetadataAutoRefresh?: boolean;
   jev?: JevSettingsData;

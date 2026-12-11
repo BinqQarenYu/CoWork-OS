@@ -410,7 +410,7 @@ const tools: MCPTool[] = [
       type: "object",
       properties: {
         projectId: { type: "string" },
-        engine: { type: "string", enum: ["CYCLES", "BLENDER_EEVEE_NEXT"] },
+        engine: { type: "string", enum: ["CYCLES", "BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"] },
         samples: { type: "number" },
         resolutionX: { type: "number" },
         resolutionY: { type: "number" },

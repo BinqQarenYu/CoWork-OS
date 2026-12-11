@@ -45,6 +45,40 @@ function sanitizeDataDirName(id: string): string {
 // browser, memory, and direct GitHub paths are preferred elsewhere in the app.
 const BASE_BUILTIN_SERVERS: MCPRegistryEntry[] = [
   {
+    id: "github",
+    name: "GitHub",
+    description:
+      "GitHub repositories, issues, pull requests, branches, and code search. Uses GITHUB_PERSONAL_ACCESS_TOKEN.",
+    version: "2025.4.8",
+    author: "Anthropic",
+    homepage: "https://modelcontextprotocol.io",
+    repository: "https://github.com/modelcontextprotocol/servers",
+    license: "MIT",
+    installMethod: "npm",
+    installCommand: "npx",
+    packageName: "@modelcontextprotocol/server-github",
+    transport: "stdio",
+    defaultCommand: "npx",
+    defaultArgs: ["-y", "@modelcontextprotocol/server-github"],
+    defaultEnv: {
+      GITHUB_PERSONAL_ACCESS_TOKEN: "",
+    },
+    tools: [
+      { name: "create_or_update_file", description: "Create or update a single file in a repository" },
+      { name: "search_repositories", description: "Search for GitHub repositories" },
+      { name: "create_repository", description: "Create a new GitHub repository" },
+      { name: "get_file_contents", description: "Get contents of a file or directory" },
+      { name: "push_files", description: "Push multiple files in a single commit" },
+      { name: "create_issue", description: "Create a new issue in a GitHub repository" },
+      { name: "create_pull_request", description: "Create a new pull request" },
+      { name: "list_issues", description: "List issues in a GitHub repository" },
+      { name: "search_code", description: "Search for code across GitHub repositories" },
+    ],
+    tags: ["github", "git", "issues", "pull-requests", "repos", "official"],
+    category: "devtools",
+    verified: true,
+  },
+  {
     id: "postgres",
     name: "PostgreSQL",
     description: "PostgreSQL database read-only queries. Requires POSTGRES_CONNECTION_STRING.",
@@ -206,6 +240,7 @@ const SHIPPED_LOCAL_CONNECTOR_IDS = new Set([
   "home-assistant",
   "rhino",
   "blender",
+  "blender-mcp",
   "comfyui",
   "miro",
   "meshy",
@@ -1265,6 +1300,55 @@ function getConnectorEntries(): MCPRegistryEntry[] {
         { name: "blender.render_view", description: "Render a camera view" },
       ],
       tags: ["blender", "architecture", "rendering", "3d", "connector"],
+      category: "creative",
+      verified: true,
+    },
+    {
+      id: "blender-mcp",
+      name: "BlenderMCP (Live 3D Creation)",
+      description:
+        "Live Blender 3D creation and inspection MCP server (ahujasid/blender-mcp v2 via uvx). Runs bpy geometry creation, queries scene/object info, renders/captures multi-angle visual inspections (look), and imports Poly Haven assets via localhost:9876.",
+      version: "2.0.0",
+      author: "BlenderMCP",
+      homepage: "https://github.com/ahujasid/blender-mcp",
+      repository: "https://github.com/ahujasid/blender-mcp",
+      license: "MIT",
+      installMethod: "manual",
+      transport: "stdio",
+      defaultCommand: "uvx",
+      defaultArgs: ["blender-mcp"],
+      defaultEnv: {
+        BLENDER_HOST: "localhost",
+        BLENDER_PORT: "9876",
+        DISABLE_TELEMETRY: "true",
+        UV_SYSTEM_CERTS: "true",
+      },
+      tools: [
+        {
+          name: "get_addon_status",
+          description: "Check connected Blender version, addon handshake, and asset libraries",
+        },
+        {
+          name: "get_scene_info",
+          description: "Inspect scene objects, counts, sizes, positions, and collections",
+        },
+        {
+          name: "execute_blender_code",
+          description: "Execute bpy Python scripts to create or modify 3D geometry",
+        },
+        {
+          name: "look",
+          description:
+            "Render or capture viewport, camera, or multi-angle views for visual inspection",
+        },
+        {
+          name: "search_assets",
+          description:
+            "Search enabled libraries (e.g. Poly Haven) for textures, HDRIs, and models",
+        },
+        { name: "import_asset", description: "Import a searched asset into the active Blender scene" },
+      ],
+      tags: ["blender", "blender-mcp", "architecture", "3d", "modeling", "bpy", "polyhaven"],
       category: "creative",
       verified: true,
     },

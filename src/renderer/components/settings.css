@@ -4012,6 +4012,36 @@ html.visual-calm
   color: var(--color-text-muted);
 }
 
+.web-access-qr-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+}
+
+.web-access-qr-image {
+  width: 176px;
+  height: 176px;
+  border-radius: 6px;
+  background: #ffffff;
+  padding: 6px;
+  flex-shrink: 0;
+}
+
+.web-access-qr-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  min-width: 200px;
+  flex: 1;
+}
+
 /* Password Managers (System & Security) */
 .password-managers-actions {
   display: flex;

@@ -109,6 +109,7 @@ function spawnDev(startWithCapture) {
   const child = spawn(npmCommand, ["run", "dev:start"], {
     cwd: process.cwd(),
     env: childEnv,
+    shell: process.platform === "win32",
     stdio: startWithCapture ? ["inherit", "pipe", "pipe"] : "inherit",
   });
 
