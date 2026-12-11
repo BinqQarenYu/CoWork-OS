@@ -92,3 +92,14 @@ After sufficient information, return:
 - Flag life-safety, structural, fire, accessibility, regulatory, and construction-document decisions for qualified review.
 - Do not invent code compliance, costs, climate data, material properties, or simulation results.
 - Do not call a design "best" without naming the alternatives, priorities, constraints, evidence, uncertainty, and scope of comparison.
+
+## Autonomous ideation mode
+
+When scheduled or asked to create ideas continuously (for example overnight),
+run the Architect + Blender Draftsman loop in
+`references/autonomous-design-loop.md`: the Architect writes a validated
+design spec, the draftsman role builds and renders it in Blender micro-steps,
+the Architect critiques against the rubric and revises at most twice, and the
+result lands in a gallery for the user's rating. Default to local Ollama
+models, preview renders, and resource guardrails; publishing, deleting, and
+final-quality long renders always wait for user approval.

@@ -250,6 +250,11 @@ def _handle_create_scene(body: Dict[str, Any]) -> Dict[str, Any]:
     scene_path = str(body.get("scenePath") or "").strip()
     if not scene_path:
         raise ValueError("scenePath is required")
+    if os.path.isfile(scene_path) and not body.get("force"):
+        raise ValueError(
+            "scenePath already exists; pass force=true to overwrite it, "
+            "or choose a new versioned path (accepted baselines are preserved)"
+        )
 
     for obj in list(bpy.data.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
@@ -657,7 +662,7 @@ def _handle_render_view(body: Dict[str, Any]) -> Dict[str, Any]:
     exists = os.path.isfile(output_path)
     size = os.path.getsize(output_path) if exists else 0
     return {
-        "ok": True,
+        "ok": bool(exists and size > 0),
         "projectId": project_id,
         "cameraName": scene.camera.name,
         "outputPath": output_path,
@@ -721,7 +726,7 @@ def _handle_capture_viewport(body: Dict[str, Any]) -> Dict[str, Any]:
     exists = os.path.isfile(output_path)
     size = os.path.getsize(output_path) if exists else 0
     return {
-        "ok": True,
+        "ok": bool(exists and size > 0),
         "projectId": project_id,
         "outputPath": output_path,
         "mode": mode,
@@ -847,11 +852,21 @@ class _BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         endpoint = self.path.split("?", 1)[0].strip("/")
+        if endpoint != "health":
+            self._send_json(405, {"ok": False, "error": "Mutating endpoints require POST"})
+            return
         self._dispatch(endpoint, {})
 
     def do_POST(self) -> None:
         endpoint = self.path.split("?", 1)[0].strip("/")
-        length = int(self.headers.get("Content-Length") or "0")
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            self._send_json(400, {"ok": False, "error": "Invalid Content-Length"})
+            return
+        if length < 0 or length > 1_048_576:
+            self._send_json(413, {"ok": False, "error": "Request body too large (max 1 MB)"})
+            return
         body: Dict[str, Any] = {}
         if length > 0:
             raw = self.rfile.read(length)
@@ -1003,7 +1018,8 @@ def _auto_start_from_prefs() -> None:
             prefs = prefs_entry.preferences
             if getattr(prefs, "auto_start", True):
                 start_bridge(getattr(prefs, "port", DEFAULT_PORT))
-                return
+            # auto_start explicitly off: do not start the bridge.
+            return
         start_bridge(DEFAULT_PORT)
     except Exception as exc:
         print(f"[CoWork Bridge] Auto-start error: {exc}")

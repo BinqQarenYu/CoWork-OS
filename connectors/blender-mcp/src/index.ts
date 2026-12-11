@@ -244,7 +244,7 @@ function projectRoot(): string {
 
 function normalizeProjectPath(value: unknown, fieldName: string): unknown {
   if (typeof value !== "string" || !value.trim()) return value;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) {
+  if (!/^[a-z]:[\\/]/i.test(value) && /^[a-z][a-z0-9+.-]*:/i.test(value)) {
     throw new Error(`${fieldName} must be a local filesystem path, not a URL.`);
   }
   const root = projectRoot();
@@ -334,7 +334,15 @@ const tools: MCPTool[] = [
     description: "Create a new Blender scene for an architecture project",
     inputSchema: {
       type: "object",
-      properties: { projectId: { type: "string" }, scenePath: { type: "string" } },
+      properties: {
+        projectId: { type: "string" },
+        scenePath: { type: "string" },
+        force: {
+          type: "boolean",
+          default: false,
+          description: "Overwrite scenePath if it already exists. Default false preserves accepted baselines.",
+        },
+      },
       required: ["projectId", "scenePath"],
       additionalProperties: false,
     },
