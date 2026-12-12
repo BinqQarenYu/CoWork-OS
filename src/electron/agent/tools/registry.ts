@@ -236,6 +236,7 @@ import { ScrapingTools } from "./scraping-tools";
 import { DocumentTools } from "./document-tools";
 import { ComputerUseTools } from "./computer-use-tools";
 import { NativeAppTools, NATIVE_APP_TOOL } from "./native-app-tools";
+import { ApprovedProofLabCase, PROOF_LAB_TOOL, PROOF_LAB_TOOL_NAME } from "./proof-lab-tools";
 import { AndroidPhoneTools, ANDROID_PHONE_TOOLS } from "./android-phone-tools";
 import { BatchImageTools } from "./batch-image-tools";
 import { ScratchpadTools } from "./scratchpad-tools";
@@ -878,6 +879,12 @@ export class ToolRegistry {
     update: (items: SessionChecklistToolItemInput[]) => SessionChecklistState;
     list: () => SessionChecklistState;
   };
+  private approvedProofLabCase?: ApprovedProofLabCase;
+
+  setApprovedProofLabCase(proofCase: ApprovedProofLabCase | undefined): void {
+    this.approvedProofLabCase = proofCase;
+    this.invalidateToolCaches();
+  }
 
   constructor(
     private workspace: Workspace,
@@ -1092,6 +1099,7 @@ export class ToolRegistry {
         toolPrompting: TOOL_PROMPT_METADATA_VERSION,
         mcp: {
           toolNamePrefix: mcpSettings.toolNamePrefix || "mcp_",
+          connectorsOff: Array.from(this.connectorsOff ?? []).sort(),
           enabledServers: (mcpSettings.servers || [])
             .map((server) => ({
               id: server.id,
@@ -1123,6 +1131,7 @@ export class ToolRegistry {
       workspacePath: this.workspace.path,
       workspaceId: this.workspace.id,
       shellEnabled: this.workspace.permissions.shell,
+      approvedProofLabCase: this.approvedProofLabCase?.request.digest,
       gatewayContext: this.gatewayContext || null,
       deniedTools: Array.from(this.toolRestrictionSet.tools.values()).sort(),
       deniedGroups: Array.from(this.toolRestrictionSet.groups.values()).sort(),
@@ -1807,6 +1816,9 @@ export class ToolRegistry {
           )
         : []),
     ];
+    if (this.approvedProofLabCase && !this.environmentController().isSelected()) {
+      allTools.push(PROOF_LAB_TOOL);
+    }
     if (this.protectedCredentialService) {
       allTools.push(this.getProtectedCredentialToolDefinition());
     }
@@ -3056,6 +3068,9 @@ export class ToolRegistry {
         params: context.request.input ?? null,
         // A workspace skill file the skill tool would change; an external target below wins.
         ...(skillWorkspaceTarget ? { path: skillWorkspaceTarget } : {}),
+        ...(context.request.name === PROOF_LAB_TOOL_NAME && this.approvedProofLabCase
+          ? { path: this.approvedProofLabCase.directory }
+          : {}),
         ...(serverName ? { serverName } : {}),
         ...(mcpApproval?.approvalPreview ? { approvalPreview: mcpApproval.approvalPreview } : {}),
         ...browserUseApproval,
@@ -3466,6 +3481,21 @@ export class ToolRegistry {
       readOnly: true,
       idempotent: true,
     });
+
+    register(
+      PROOF_LAB_TOOL_NAME,
+      async ({ request }) => {
+        if (!this.approvedProofLabCase || this.environmentController().isSelected()) {
+          throw new Error("Open an approved Proof Lab case in the selected local workspace first.");
+        }
+        return this.approvedProofLabCase.verify(
+          this.workspace,
+          request.input,
+          request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
+        );
+      },
+      exclusiveSchedulerSpec,
+    );
 
     register(
       "read_file",
@@ -4675,7 +4705,8 @@ export class ToolRegistry {
         if (
           count > MCP_DEFERRED_SERVER_TOOL_THRESHOLD &&
           server?.enabled !== false &&
-          !this.connectorsOff?.has(id)
+          !this.connectorsOff?.has(id) &&
+          !(server && findBlockedConnectorId(server, policies))
         )
           this.deferredMcpServers.push({ name: server?.name || id, toolCount: count });
       }
@@ -4683,6 +4714,7 @@ export class ToolRegistry {
       const definitions = mcpTools.flatMap((tool: MCPTool) => {
         const serverId = serverIdFor(tool);
         const server = serverId ? serversById.get(serverId) : undefined;
+        if (this.connectorsOff?.size && (!serverId || this.connectorsOff.has(serverId))) return [];
         if (server?.enabled === false) return [];
         // Admin-blocked connectors are not offered to the model; dispatch refuses them too.
         if (server && findBlockedConnectorId(server, policies)) return [];
@@ -6840,6 +6872,9 @@ ${skillDescriptions}`;
             : this.workspace;
         const currentSettings = MCPSettingsManager.loadSettings();
         const serverId = mcpManager.getServerIdForTool(mcpToolName);
+        if (serverId && this.connectorsOff?.has(serverId)) {
+          throw new Error(`"${routedServer?.name || name}" is turned off for this conversation`);
+        }
         if (
           !effective ||
           scopeFingerprint(effective) !== admittedScope ||

@@ -47,6 +47,9 @@ import type { DatabaseCommandArgs, DatabaseCommandResult } from "./async/command
 import {
   backfillTaskRunDurationsChunk,
   deleteOrphanTaskEventsChunk,
+  dropLegacyNonAsciiEmbeddingsRange,
+  LEGACY_EMBEDDING_TARGETS,
+  recomputeDotlessIMarkdownEmbeddingsRange,
   repairControlPlaneOrphan,
   sanitizeLargeTaskEventPayloadsRange,
   setMaintenanceStateValue,
@@ -61,6 +64,14 @@ import { TASK_EVENT_MUTATION_JOURNAL_MAX_ROWS_PER_TASK } from "../../shared/task
 const schemaLogger = createLogger("DatabaseManager");
 const STARTUP_PHASE_WARN_MS = 250;
 const TASK_EVENT_PAYLOAD_SANITIZER_STATE_KEY = "task_event_payload_sanitizer_v1_completed";
+/**
+ * Set once the local embeddings written by earlier tokenizers are dropped or recomputed.
+ * v2 replaces v1 because the tokenizer since folds dotless ı to i: v1 never shipped in a
+ * release, so installs that completed it run the (idempotent) step once more.
+ */
+const LOCAL_EMBEDDING_UNICODE_STATE_KEY = "local_embedding_unicode_tokenizer_v2_completed";
+const LEGACY_EMBEDDING_DROP_RANGE = 1_000;
+const MARKDOWN_EMBEDDING_RECOMPUTE_RANGE = 500;
 const RUN_DURATION_BACKFILL_CHUNK = 100;
 const PAYLOAD_SANITIZER_RANGE = 5_000;
 const ORPHAN_EVENT_DELETE_CHUNK = 1_000;
@@ -72,7 +83,9 @@ type MaintenanceChunkCommand =
   | "maintenance.sanitizePayloadsRange"
   | "maintenance.setState"
   | "maintenance.repairOrphan"
-  | "maintenance.deleteOrphanTaskEventsChunk";
+  | "maintenance.deleteOrphanTaskEventsChunk"
+  | "maintenance.dropLegacyNonAsciiEmbeddingsRange"
+  | "maintenance.recomputeDotlessIMarkdownEmbeddingsRange";
 const RETIRED_HEALTH_CHECKPOINT_PENDING_KEY = "retired_health_checkpoint_pending";
 
 export class DatabaseManager {
@@ -324,6 +337,65 @@ export class DatabaseManager {
       if (repaired > 0) {
         schemaLogger.info(`[DatabaseManager] Repaired ${repaired} control-plane FK orphan(s).`);
       }
+    });
+    await runMaintenanceStep("dropLegacyNonAsciiEmbeddings", async () => {
+      if (this.getMaintenanceState(LOCAL_EMBEDDING_UNICODE_STATE_KEY) === "1") return;
+      let dropped = 0;
+      for (const target of LEGACY_EMBEDDING_TARGETS) {
+        let afterRowid = 0;
+        for (;;) {
+          const result = await runChunk(
+            "maintenance.dropLegacyNonAsciiEmbeddingsRange",
+            { target, afterRowid, span: LEGACY_EMBEDDING_DROP_RANGE },
+            () =>
+              dropLegacyNonAsciiEmbeddingsRange(
+                this.db,
+                target,
+                afterRowid,
+                LEGACY_EMBEDDING_DROP_RANGE,
+              ),
+          );
+          dropped += result.deleted;
+          afterRowid = result.nextRowid;
+          if (result.done) break;
+        }
+      }
+      if (dropped > 0) {
+        schemaLogger.info(
+          `[DatabaseManager] Dropped ${dropped} local embedding(s) of non-ASCII text for recomputation`,
+        );
+      }
+      // The markdown index has no embedding backfill, so its chunks are re-embedded here.
+      let recomputed = 0;
+      let afterChunkRowid = 0;
+      for (;;) {
+        const result = await runChunk(
+          "maintenance.recomputeDotlessIMarkdownEmbeddingsRange",
+          { afterRowid: afterChunkRowid, span: MARKDOWN_EMBEDDING_RECOMPUTE_RANGE },
+          () =>
+            recomputeDotlessIMarkdownEmbeddingsRange(
+              this.db,
+              afterChunkRowid,
+              MARKDOWN_EMBEDDING_RECOMPUTE_RANGE,
+            ),
+        );
+        recomputed += result.updated;
+        afterChunkRowid = result.nextRowid;
+        if (result.done) break;
+      }
+      if (recomputed > 0) {
+        schemaLogger.info(
+          `[DatabaseManager] Recomputed ${recomputed} markdown index embedding(s) of text with dotless i`,
+        );
+      }
+      await runChunk(
+        "maintenance.setState",
+        { key: LOCAL_EMBEDDING_UNICODE_STATE_KEY, value: "1" },
+        () => {
+          this.setMaintenanceState(LOCAL_EMBEDDING_UNICODE_STATE_KEY, "1");
+          return { ok: true as const };
+        },
+      );
     });
   }
 
@@ -1682,6 +1754,7 @@ export class DatabaseManager {
       CREATE INDEX IF NOT EXISTS idx_agent_security_diagnostics_created
         ON agent_security_diagnostics(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_artifacts_task ON artifacts(task_id);
+      CREATE INDEX IF NOT EXISTS idx_artifacts_created_id ON artifacts(created_at DESC, id DESC);
       CREATE INDEX IF NOT EXISTS idx_annotations_task_status_created
         ON annotations(task_id, status, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_annotations_workspace_surface_updated
@@ -3705,6 +3778,44 @@ export class DatabaseManager {
           ON resource_claims(workspace_id, resource_key);
         CREATE INDEX IF NOT EXISTS idx_resource_claims_claimed_at
           ON resource_claims(claimed_at);
+
+        -- Workspace projects: one per opted-in workspace, with immutable plan revisions and
+        -- the runs started from them. A run's id is its orchestration graph run id.
+        CREATE TABLE IF NOT EXISTS workspace_projects (
+          id TEXT PRIMARY KEY,
+          workspace_id TEXT NOT NULL UNIQUE REFERENCES workspaces(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          goal TEXT NOT NULL,
+          due_at INTEGER,
+          status TEXT NOT NULL DEFAULT 'active',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS workspace_project_plans (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES workspace_projects(id) ON DELETE CASCADE,
+          revision INTEGER NOT NULL,
+          brief_json TEXT NOT NULL,
+          tasks_json TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          UNIQUE (project_id, revision)
+        );
+
+        CREATE TABLE IF NOT EXISTS workspace_project_runs (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES workspace_projects(id) ON DELETE CASCADE,
+          plan_id TEXT NOT NULL REFERENCES workspace_project_plans(id) ON DELETE CASCADE,
+          root_task_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_workspace_project_runs_project
+          ON workspace_project_runs(project_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_workspace_project_runs_plan
+          ON workspace_project_runs(plan_id);
+        CREATE INDEX IF NOT EXISTS idx_workspace_project_runs_root
+          ON workspace_project_runs(root_task_id);
 
         CREATE TABLE IF NOT EXISTS work_session_rollout_config (
           id INTEGER PRIMARY KEY CHECK (id = 1),

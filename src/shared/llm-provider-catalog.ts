@@ -53,11 +53,13 @@ export function isQwen4MaxModel(model: string): boolean {
 }
 
 export function getBundledModelInfo(key: string) {
-  const model = isGeminiNeonModel(key)
-    ? GEMINI_NEON_MODEL
-    : isQwen4MaxModel(key)
-      ? QWEN4_MAX_MODEL
-      : undefined;
+  const model = isGpt63Astra(key)
+    ? GPT_6_3_ASTRA_MODEL
+    : isGeminiNeonModel(key)
+      ? GEMINI_NEON_MODEL
+      : isQwen4MaxModel(key)
+        ? QWEN4_MAX_MODEL
+        : undefined;
   if (!model) return undefined;
   return {
     key,
@@ -98,7 +100,27 @@ const ZAI_KNOWN_MODELS = [
   "glm-4.5-air",
 ];
 
-export const GPT_6_2_MODELS = [
+export const GPT_6_3_ASTRA_MODEL = {
+  id: "gpt-6.3-astra",
+  gatewayId: "openai/gpt-6.3-astra",
+  displayName: "GPT-6.3 Astra",
+  description: "Complex coding, visual design, and research",
+  contextLength: 1_050_000,
+} as const;
+
+export function isGpt63Astra(model: string): boolean {
+  return (
+    /gpt-6[.-]3-astra/i.test(model) && modelIdCandidates(model).includes(GPT_6_3_ASTRA_MODEL.id)
+  );
+}
+
+// These models share the Low through Max effort range and token limits.
+export const GPT_6_FIXED_EFFORT_MODELS = [
+  {
+    id: GPT_6_3_ASTRA_MODEL.id,
+    name: GPT_6_3_ASTRA_MODEL.displayName,
+    description: GPT_6_3_ASTRA_MODEL.description,
+  },
   {
     id: "gpt-6.2-astra",
     name: "GPT-6.2 Astra",
@@ -111,8 +133,11 @@ export const GPT_6_2_MODELS = [
   },
 ] as const;
 
-export function isGpt62Model(model: string): boolean {
-  return modelIdCandidates(model).some((id) => GPT_6_2_MODELS.some((entry) => entry.id === id));
+export function isGpt6FixedEffortModel(model: string): boolean {
+  if (!/gpt-6[.-]/i.test(model)) return false;
+  return modelIdCandidates(model).some((id) =>
+    GPT_6_FIXED_EFFORT_MODELS.some((entry) => entry.id === id),
+  );
 }
 
 export const FABLE_5_2_MODEL = {
@@ -129,7 +154,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     baseUrl: "https://opencode.ai/zen/v1",
     defaultModel: "gpt-5.5",
     knownModels: [
-      ...GPT_6_2_MODELS.map(({ id }) => id),
+      ...GPT_6_FIXED_EFFORT_MODELS.map(({ id }) => id),
       "gpt-6-astra",
       "gpt-6.1-terra",
       "gpt-5.6-sol",
@@ -197,7 +222,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     name: "Google Vertex",
     compatibility: "openai",
     defaultModel: GEMINI_DEFAULT_MODEL,
-    knownModels: [GEMINI_NEON_MODEL.gatewayId],
+    knownModels: [GEMINI_NEON_MODEL.gatewayId, GPT_6_3_ASTRA_MODEL.id],
     apiKeyLabel: "Access Token",
     apiKeyPlaceholder: "ya29...",
     requiresBaseUrl: true,
@@ -239,7 +264,11 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     compatibility: "anthropic",
     baseUrl: "https://ai-gateway.vercel.sh/v1",
     defaultModel: "claude-sonnet-4-6",
-    knownModels: [GEMINI_NEON_MODEL.gatewayId, QWEN4_MAX_MODEL.vercelId],
+    knownModels: [
+      GEMINI_NEON_MODEL.gatewayId,
+      QWEN4_MAX_MODEL.vercelId,
+      GPT_6_3_ASTRA_MODEL.gatewayId,
+    ],
     apiKeyLabel: "API Key",
     apiKeyPlaceholder: "vgw_...",
     apiKeyUrl: "https://vercel.com/docs/ai-gateway",
@@ -407,6 +436,24 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     apiKeyUrl: "https://console.trymorse.ai",
     description:
       "OpenAI-compatible Morse endpoint. The catalog includes uncensored open-weight models alongside standard ones.",
+  },
+  {
+    id: "atlascloud",
+    name: "Atlas Cloud",
+    compatibility: "openai",
+    baseUrl: "https://api.atlascloud.ai/v1",
+    defaultModel: "deepseek-ai/deepseek-v4-flash",
+    knownModels: [
+      "deepseek-ai/deepseek-v4-flash",
+      "deepseek-ai/deepseek-v4-pro",
+      "zai-org/glm-5.3",
+      "moonshotai/kimi-k3.1-pro",
+      "qwen/qwen3.8-max",
+    ],
+    apiKeyLabel: "Atlas Cloud API Key",
+    apiKeyPlaceholder: "sk-...",
+    apiKeyUrl: "https://console.atlascloud.ai/api-keys",
+    description: "OpenAI-compatible Atlas Cloud endpoint for open-weight and hosted models.",
   },
   {
     id: "kimi-code",

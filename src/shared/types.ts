@@ -973,7 +973,7 @@ export interface OrchestrationGraphRun {
   id: string;
   rootTaskId: string;
   workspaceId: string;
-  kind: "delegation" | "team" | "acp" | "mission_board";
+  kind: "delegation" | "team" | "acp" | "mission_board" | "workspace_project";
   status: OrchestrationGraphRunStatus;
   maxParallel: number;
   metadata?: Record<string, unknown>;
@@ -1890,6 +1890,7 @@ export const TOOL_GROUPS = {
   ],
   // Write operations - medium risk
   "group:write": [
+    "proof_lab_verify",
     "local_photoshop_create",
     "local_photoshop_edit",
     "native_application_create",
@@ -2737,6 +2738,16 @@ export interface AgentConfig {
   /** Internal control-plane record. The graph is the sole executor for these board cards. */
   missionBoardWorkflow?: MissionBoardWorkflowConfig;
   missionBoardStage?: "work" | "review";
+  /**
+   * Internal record of a workspace project run. The graph is the sole executor: the task only
+   * lists the run in the workspace and never runs itself.
+   */
+  workspaceProjectRun?: { projectId: string; runId: string };
+  /**
+   * Set on each task a workspace project run started: the run it belongs to and its key in
+   * the plan. A task whose run was stopped is not resumed after a restart.
+   */
+  workspaceProjectTask?: { projectId: string; runId: string; key: string };
   /**
    * Internal orchestrator-only marker for team work item lanes that reuse the
    * researcher worker label. These lanes keep the researcher tool denylist but
@@ -4215,6 +4226,8 @@ export interface TaskTimelinePageCursor {
 
 export interface TaskTimelinePageRequest {
   taskId: string;
+  /** Seek to a message in this task and return a bounded window around it. */
+  aroundEventId?: string;
   cursor?: TaskTimelinePageCursor | null;
   limit?: number;
   byteLimit?: number;
@@ -4243,6 +4256,8 @@ export interface TaskTimelinePageSummary {
 
 export interface TaskTimelinePageResult {
   taskId: string;
+  /** Set for anchored reads. A null value means the anchor no longer exists in this task. */
+  resolvedAnchorId?: string | null;
   events: TaskEvent[];
   hasMoreHistory: boolean;
   nextCursor: TaskTimelinePageCursor | null;
@@ -4619,6 +4634,8 @@ export interface UnifiedRecallQuery {
   query: string;
   limit?: number;
   sourceTypes?: UnifiedRecallSourceType[];
+  /** Search just indexed conversation entries, without activity feed matches. */
+  conversationOnly?: boolean;
 }
 
 export interface UnifiedRecallResponse {
@@ -8678,6 +8695,14 @@ export const IPC_CHANNELS = {
   MISSION_BOARD_CREATE_WORKFLOW: "missionBoard:createWorkflow",
   MISSION_BOARD_GET_WORKFLOW: "missionBoard:getWorkflow",
   MISSION_BOARD_CANCEL_WORKFLOW: "missionBoard:cancelWorkflow",
+
+  // Workspace projects
+  WORKSPACE_PROJECT_GET: "workspaceProject:get",
+  WORKSPACE_PROJECT_ENABLE: "workspaceProject:enable",
+  WORKSPACE_PROJECT_SAVE_PLAN: "workspaceProject:savePlan",
+  WORKSPACE_PROJECT_START: "workspaceProject:start",
+  WORKSPACE_PROJECT_STOP: "workspaceProject:stop",
+  WORKSPACE_PROJECT_OVERVIEW: "workspaceProject:overview",
   TASK_MOVE_COLUMN: "task:moveColumn",
   TASK_SET_PRIORITY: "task:setPriority",
   TASK_SET_DUE_DATE: "task:setDueDate",
@@ -9018,6 +9043,7 @@ export const IPC_CHANNELS = {
   MCP_CONNECT_SERVER: "mcp:connectServer",
   MCP_DISCONNECT_SERVER: "mcp:disconnectServer",
   MCP_GET_STATUS: "mcp:getStatus",
+  MCP_GET_CONNECTOR_CHOICES: "mcp:getConnectorChoices",
   MCP_GET_SERVER_STATUS: "mcp:getServerStatus",
   MCP_GET_SERVER_TOOLS: "mcp:getServerTools",
   MCP_REFRESH_SERVER_TOOLS: "mcp:refreshServerTools",
@@ -9124,6 +9150,7 @@ export const IPC_CHANNELS = {
 
   // Cron (Scheduled Tasks)
   CRON_GET_STATUS: "cron:getStatus",
+  CRON_PREVIEW_SCHEDULE: "cron:previewSchedule",
   CRON_LIST_JOBS: "cron:listJobs",
   CRON_GET_JOB: "cron:getJob",
   CRON_GET_RUN_HISTORY: "cron:getRunHistory",
@@ -9572,6 +9599,7 @@ export const IPC_CHANNELS = {
 
   // File Hub
   FILEHUB_LIST: "filehub:list",
+  FILEHUB_ARTIFACTS: "filehub:artifacts",
   FILEHUB_SEARCH: "filehub:search",
   FILEHUB_SEARCH_WORKSPACE: "filehub:search-workspace",
   FILEHUB_RECENT: "filehub:recent",
@@ -9628,6 +9656,7 @@ export const CUSTOM_LLM_PROVIDER_TYPES = [
   "venice",
   "synthetic",
   "morse",
+  "atlascloud",
   "kimi-code",
   "kimi-coding",
   "anthropic-compatible",

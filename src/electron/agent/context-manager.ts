@@ -6,7 +6,7 @@ import {
 } from "./llm";
 import { estimateImageTokens } from "./llm/image-utils";
 import { getModelContextWindow, modelIdCandidates } from "../../shared/model-metadata";
-import { isGpt62Model } from "../../shared/llm-provider-catalog";
+import { isGpt6FixedEffortModel } from "../../shared/llm-provider-catalog";
 import { PINNED_CONTEXT_OPEN_TAGS } from "./pinned-context-blocks";
 import {
   OMITTED_ITEMS_NOTICE_RE,
@@ -42,6 +42,7 @@ const MODEL_LIMITS: Record<string, number> = {
   "gpt-4-turbo": 128000,
   "gpt-4": 8_192,
   "gpt-6-astra": 1_050_000,
+  "gpt-6.3-astra": 1_050_000,
   "gpt-6.1-sol": 1_050_000,
   "gpt-6.1-terra": 1_050_000,
   "gpt-6-sol": 1_050_000,
@@ -137,8 +138,20 @@ function inferModelLimit(modelKey: string): number | null {
   return inferOpenModelLimit(key);
 }
 
-// Reserve tokens for system prompt and response
-const RESERVED_TOKENS = 8000;
+// Room kept free for the model's reply. Large windows keep 8,000 tokens; windows
+// under 32K keep a quarter of the window instead, because a fixed 8,000 took half
+// of a 16K local window before the system prompt and tools were even counted.
+const MAX_REPLY_RESERVE_TOKENS = 8000;
+const MIN_REPLY_RESERVE_TOKENS = 1024;
+
+/** Tokens kept free for the reply in a window of `windowTokens` (estimateTokens() units). */
+export function getReplyReserveTokens(windowTokens: number): number {
+  if (!Number.isFinite(windowTokens) || windowTokens <= 0) return MAX_REPLY_RESERVE_TOKENS;
+  return Math.min(
+    MAX_REPLY_RESERVE_TOKENS,
+    Math.max(MIN_REPLY_RESERVE_TOKENS, Math.floor(windowTokens / 4)),
+  );
+}
 
 // Maximum tokens for a single tool result
 const MAX_TOOL_RESULT_TOKENS_DEFAULT = 10000;
@@ -1102,8 +1115,8 @@ export class ContextManager {
   ) {
     this.modelKey = modelKey;
     this.maxTokens = inferModelLimit(modelKey) || MODEL_LIMITS.default;
-    // GPT-6.2 publishes distinct context and input limits.
-    this.maxInputTokens = isGpt62Model(modelKey) ? 922_000 : Infinity;
+    // These GPT-6 models have distinct context and input limits.
+    this.maxInputTokens = isGpt6FixedEffortModel(modelKey) ? 922_000 : Infinity;
     this.tokenizerInflation = getTokenizerInflation(modelKey);
     this.contextWindowLimit = opts?.contextWindowLimit;
   }
@@ -1115,6 +1128,13 @@ export class ContextManager {
       : this.maxTokens;
   }
 
+  /** Tokens kept free for the reply, in estimateTokens() units. */
+  getReservedReplyTokens(): number {
+    return getReplyReserveTokens(
+      Math.floor(this.getContextWindowTokens() / this.tokenizerInflation),
+    );
+  }
+
   /**
    * Get available tokens for messages (after reserving for system and response),
    * expressed in estimateTokens() units so callers can compare estimates directly.
@@ -1122,10 +1142,24 @@ export class ContextManager {
   getAvailableTokens(systemPromptTokens: number = 0): number {
     return (
       Math.min(
-        Math.floor(this.getContextWindowTokens() / this.tokenizerInflation) - RESERVED_TOKENS,
+        Math.floor(this.getContextWindowTokens() / this.tokenizerInflation) -
+          this.getReservedReplyTokens(),
         Math.floor(this.maxInputTokens / this.tokenizerInflation),
       ) - systemPromptTokens
     );
+  }
+
+  /**
+   * How tool definitions share the window, in estimateTokens() units.
+   * `counted` is what the conversation budget charges for them: at most half of the
+   * room the system prompt and reply reserve leave, so a large catalog still leaves
+   * room for the conversation. `offered` is the most one request may carry: beyond
+   * `counted` the definitions eat into the reply reserve, so they may take at most
+   * half of it. Callers leave out the least relevant tools above `offered`.
+   */
+  getToolSchemaBudget(systemPromptTokens: number = 0): { counted: number; offered: number } {
+    const counted = Math.max(0, Math.floor(this.getAvailableTokens(systemPromptTokens) / 2));
+    return { counted, offered: counted + Math.floor(this.getReservedReplyTokens() / 2) };
   }
 
   /**
