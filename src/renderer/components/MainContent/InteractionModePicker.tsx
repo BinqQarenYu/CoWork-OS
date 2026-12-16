@@ -2,8 +2,8 @@ import { ListTodo, MessageCircle, Sparkles } from "lucide-react";
 import type { InteractionModeSelection } from "../../../shared/interaction-mode";
 
 export function interactionModeLabel(selection: InteractionModeSelection): string {
-  if (selection.mode === "chat") return "Ask";
-  return selection.executionOverride === "plan" ? "Plan" : "Do";
+  if (selection.mode === "chat") return "Chat only";
+  return selection.executionOverride === "plan" ? "Plan first" : "Auto";
 }
 
 export function InteractionModePicker({
@@ -41,33 +41,33 @@ export function InteractionModePicker({
             role="menuitemradio"
             aria-checked={isDo}
             className={`input-status-mode-option ${isDo ? "active" : ""}`}
-            title="Work on the task using the tools allowed by your access and approval settings"
+            title="Let CoWork handle the request automatically, asking before anything risky"
             onClick={() => onChange({ mode: "smart" })}
           >
             <Sparkles size={14} aria-hidden />
-            Do
+            Auto
           </button>
           <button
             type="button"
             role="menuitemradio"
             aria-checked={isAsk}
             className={`input-status-mode-option ${isAsk ? "active" : ""}`}
-            title="Discuss or draft using your conversation and supplied content; no external actions"
+            title="Just talk or brainstorm without touching files or external apps"
             onClick={() => onChange({ mode: "chat" })}
           >
             <MessageCircle size={14} aria-hidden />
-            Ask
+            Chat only
           </button>
           <button
             type="button"
             role="menuitemradio"
             aria-checked={isPlan}
             className={`input-status-mode-option ${isPlan ? "active" : ""}`}
-            title="Plan the work without mutating tools; can ask structured questions before anything runs"
+            title="Outline a step-by-step plan and check with you before taking action"
             onClick={() => onChange({ mode: "smart", executionOverride: "plan" })}
           >
             <ListTodo size={14} aria-hidden />
-            Plan
+            Plan first
           </button>
         </div>
       )}

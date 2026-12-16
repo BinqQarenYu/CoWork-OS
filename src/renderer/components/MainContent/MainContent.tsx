@@ -9020,7 +9020,7 @@ function MainContentComponent({
                     className={`input-status-temporary${temporarySession ? " active" : ""}`}
                     aria-pressed={temporarySession}
                     onClick={() => setTemporarySession(!temporarySession)}
-                    title="Temporary: no memory or Chronicle, and the session is deleted once you leave it"
+                    title="Private chat: nothing is saved to memory or history"
                   >
                     <Hourglass size={13} aria-hidden="true" />
                     <span>Temporary</span>
@@ -10857,52 +10857,54 @@ function MainContentComponent({
                 />
               </div>
             )}
-            <div className="input-status-domain-wrap" ref={domainDropdownRef}>
-              <button
-                type="button"
-                className="input-status-domain"
-                onClick={() => {
-                  setShowModeDropdown(false);
-                  setShowDomainDropdown((v) => !v);
-                }}
-                title={TASK_DOMAIN_HINT[taskDomain]}
-                aria-haspopup="listbox"
-                aria-expanded={showDomainDropdown}
-              >
-                {(() => {
-                  const Icon = TASK_DOMAIN_ICON[taskDomain];
-                  return <Icon size={14} aria-hidden />;
-                })()}
-                {TASK_DOMAIN_LABEL[taskDomain]}
-              </button>
-              {showDomainDropdown && (
-                <div
-                  className="input-status-domain-dropdown"
-                  role="listbox"
-                  aria-label="Task domain"
+            {uiDensity === "power" && (
+              <div className="input-status-domain-wrap" ref={domainDropdownRef}>
+                <button
+                  type="button"
+                  className="input-status-domain"
+                  onClick={() => {
+                    setShowModeDropdown(false);
+                    setShowDomainDropdown((v) => !v);
+                  }}
+                  title={TASK_DOMAIN_HINT[taskDomain]}
+                  aria-haspopup="listbox"
+                  aria-expanded={showDomainDropdown}
                 >
-                  {TASK_DOMAIN_ORDER.map((value) => {
-                    const Icon = TASK_DOMAIN_ICON[value];
-                    return (
-                      <button
-                        key={value}
-                        type="button"
-                        className={`input-status-domain-option ${taskDomain === value ? "active" : ""}`}
-                        onClick={() => {
-                          setTaskDomain(value);
-                          setShowDomainDropdown(false);
-                        }}
-                        role="option"
-                        aria-selected={taskDomain === value}
-                      >
-                        <Icon size={14} aria-hidden />
-                        {TASK_DOMAIN_LABEL[value]}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                  {(() => {
+                    const Icon = TASK_DOMAIN_ICON[taskDomain];
+                    return <Icon size={14} aria-hidden />;
+                  })()}
+                  {TASK_DOMAIN_LABEL[taskDomain]}
+                </button>
+                {showDomainDropdown && (
+                  <div
+                    className="input-status-domain-dropdown"
+                    role="listbox"
+                    aria-label="Task domain"
+                  >
+                    {TASK_DOMAIN_ORDER.map((value) => {
+                      const Icon = TASK_DOMAIN_ICON[value];
+                      return (
+                        <button
+                          key={value}
+                          type="button"
+                          className={`input-status-domain-option ${taskDomain === value ? "active" : ""}`}
+                          onClick={() => {
+                            setTaskDomain(value);
+                            setShowDomainDropdown(false);
+                          }}
+                          role="option"
+                          aria-selected={taskDomain === value}
+                        >
+                          <Icon size={14} aria-hidden />
+                          {TASK_DOMAIN_LABEL[value]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
         <div className="footer-disclaimer">{agentContext.getMessage("disclaimer")}</div>

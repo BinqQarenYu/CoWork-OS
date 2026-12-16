@@ -29,7 +29,7 @@ const DEV_LOG_SETTINGS_FILE = path.join(".cowork", "dev-log-settings.json");
 
 const DEFAULT_SETTINGS: AppearanceSettings = {
   themeMode: "system",
-  visualTheme: "warm",
+  visualTheme: "calm",
   accentColor: "cyan",
   transparencyEffectsEnabled: true,
   uiDensity: "focused",
@@ -182,9 +182,9 @@ export class AppearanceManager {
       if (!isValidVisualTheme(settings.visualTheme)) {
         settings.visualTheme = DEFAULT_SETTINGS.visualTheme;
       }
-      // Normalize deprecated 'oblivion' theme to 'warm'
-      if (settings.visualTheme === "oblivion") {
-        settings.visualTheme = "warm";
+      // Normalize legacy visual layouts ('oblivion', 'warm', 'terminal') to the single canonical 'calm' shell.
+      if (settings.visualTheme !== "calm") {
+        settings.visualTheme = "calm";
       }
       if (!isValidAccentColor(settings.accentColor)) {
         settings.accentColor = DEFAULT_SETTINGS.accentColor;
@@ -337,12 +337,12 @@ export class AppearanceManager {
       const existingSettings = this.loadSettings();
 
       // Validate and merge with existing settings
-      // Normalize deprecated 'oblivion' to 'warm' before saving
+      // Normalize legacy layouts to the single canonical 'calm' shell before saving
       let normalizedVisualTheme = isValidVisualTheme(settings.visualTheme)
         ? settings.visualTheme
         : existingSettings.visualTheme;
-      if (normalizedVisualTheme === "oblivion") {
-        normalizedVisualTheme = "warm";
+      if (normalizedVisualTheme !== "calm") {
+        normalizedVisualTheme = "calm";
       }
       const validatedSettings: AppearanceSettings = {
         themeMode: isValidThemeMode(settings.themeMode)

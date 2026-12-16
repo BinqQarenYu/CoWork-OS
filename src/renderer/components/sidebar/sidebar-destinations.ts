@@ -2,19 +2,19 @@ import type { ComponentType } from "react";
 import {
   ContactRound,
   AppWindow,
+  FolderOpen,
   GitBranch,
   Hammer,
-  House,
   Inbox,
   Layers,
-  Library,
+  MessageSquare,
   Monitor,
   Puzzle,
   Users,
   UsersRound,
   Workflow,
 } from "lucide-react";
-import { hasHostCapability, hasHostMethods } from "../../host/browser-capabilities";
+import { hasHostMethods } from "../../host/browser-capabilities";
 
 export type SidebarDestinationId =
   | "home"
@@ -54,72 +54,85 @@ export interface SidebarDestination {
   isVisible?: (context: SidebarDestinationContext) => boolean;
 }
 
-const calmOnly = ({ isCalm }: SidebarDestinationContext) => isCalm;
-const notCalm = ({ isCalm }: SidebarDestinationContext) => !isCalm;
+const hiddenDestination = () => false;
 
+/**
+ * Streamlined common-sense rail:
+ *   1. Chat        (home / main conversation + quiet Today nudges)
+ *   2. Outputs     (library of created docs, spreadsheets, renders, web previews)
+ *   3. Routines    (plain-English recurring automations)
+ *   4. Connections (apps, messaging, Phone Remote, Blender, MCP & Skills)
+ * Legacy/redundant destinations stay registered for deep-link safety but hidden
+ * from the primary rail and More menu.
+ */
 export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
-  { id: "home", label: "Home", icon: House, placement: "rail", views: ["main", "home"] },
+  { id: "home", label: "Chat", icon: MessageSquare, placement: "rail", views: ["main", "home"] },
   {
-    // Every session grouped by project; styled for the Calm theme, like Library and Build.
-    id: "work",
-    label: "Work",
-    icon: Layers,
+    id: "library",
+    label: "Outputs",
+    icon: FolderOpen,
     placement: "rail",
-    views: ["work"],
-    isVisible: calmOnly,
-  },
-  {
-    // Agents, schedules, automations and devices as teammates; Calm only, like Work.
-    // In Calm the Devices view opens from Team's device cards, so Team owns it.
-    id: "team",
-    label: "Team",
-    icon: ContactRound,
-    placement: "rail",
-    views: ["team", "devices"],
-    isVisible: calmOnly,
-  },
-  {
-    id: "inbox",
-    label: "Inbox",
-    icon: Inbox,
-    placement: "rail",
-    views: ["inboxAgent"],
-    hostMethods: ["getMailboxSyncStatus", "listMailboxThreads"],
-  },
-  {
-    id: "agents",
-    label: "Bots",
-    icon: UsersRound,
-    placement: "rail",
-    views: ["agents"],
-    panel: "bots",
-    hostMethods: ["listManagedAgents", "listManagedSessions"],
+    views: ["library"],
+    hostMethods: ["listBrowserWorkspaceFiles", "listBrowserTaskArtifacts"],
   },
   {
     id: "automations",
-    label: "Automations",
+    label: "Routines",
     icon: Workflow,
     placement: "rail",
     views: ["automations"],
     hostMethods: ["listRoutines"],
   },
   {
-    // The Library and Build views are only styled for the Calm theme.
-    id: "library",
-    label: "Library",
-    icon: Library,
+    id: "addTools",
+    label: "Connections",
+    icon: Puzzle,
     placement: "rail",
-    views: ["library"],
-    hostMethods: ["listBrowserWorkspaceFiles", "listBrowserTaskArtifacts"],
-    isVisible: calmOnly,
+    views: [],
+    hostMethods: ["listPluginPacks"],
+  },
+  {
+    id: "work",
+    label: "Work",
+    icon: Layers,
+    placement: "more",
+    views: ["work"],
+    isVisible: hiddenDestination,
+  },
+  {
+    id: "team",
+    label: "Team",
+    icon: ContactRound,
+    placement: "more",
+    views: ["team", "devices"],
+    isVisible: hiddenDestination,
+  },
+  {
+    id: "inbox",
+    label: "Inbox",
+    icon: Inbox,
+    placement: "more",
+    views: ["inboxAgent"],
+    hostMethods: ["getMailboxSyncStatus", "listMailboxThreads"],
+    isVisible: hiddenDestination,
+  },
+  {
+    id: "agents",
+    label: "Bots",
+    icon: UsersRound,
+    placement: "more",
+    views: ["agents"],
+    panel: "bots",
+    hostMethods: ["listManagedAgents", "listManagedSessions"],
+    isVisible: hiddenDestination,
   },
   {
     id: "gitChanges",
     label: "Git Changes",
     icon: GitBranch,
-    placement: "rail",
+    placement: "more",
     views: ["git"],
-    isVisible: ({ isBrowserHost }) => isBrowserHost && hasHostCapability("git.read"),
+    isVisible: hiddenDestination,
   },
   {
     id: "devices",
@@ -129,8 +142,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     views: ["devices"],
     panel: "devices",
     hostMethods: ["listManagedDevices", "getDeviceSummary"],
-    // Calm folds Devices into Team.
-    isVisible: notCalm,
+    isVisible: hiddenDestination,
   },
   {
     id: "missionControl",
@@ -139,6 +151,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     placement: "more",
     views: ["missionControl"],
     hostMethods: ["getAgentRoles", "listMissionControlItems"],
+    isVisible: hiddenDestination,
   },
   {
     id: "build",
@@ -146,7 +159,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     icon: Hammer,
     placement: "more",
     views: ["build"],
-    isVisible: calmOnly,
+    isVisible: hiddenDestination,
   },
   {
     id: "personalApps",
@@ -154,15 +167,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     icon: AppWindow,
     placement: "more",
     views: ["personalApps"],
-    isVisible: ({ isBrowserHost }) => !isBrowserHost,
-  },
-  {
-    id: "addTools",
-    label: "Add tools",
-    icon: Puzzle,
-    placement: "more",
-    views: [],
-    hostMethods: ["listPluginPacks"],
+    isVisible: hiddenDestination,
   },
 ];
 
@@ -282,7 +287,7 @@ export function shiftSidebarDestination(
 }
 
 export const SIDEBAR_RAIL_STORAGE_KEY = "cowork.sidebar.rail.v1";
-export const DEFAULT_PINNED_SIDEBAR_DESTINATIONS: readonly SidebarDestinationId[] = ["devices"];
+export const DEFAULT_PINNED_SIDEBAR_DESTINATIONS: readonly SidebarDestinationId[] = [];
 
 function isPlacedDestinationId(
   value: unknown,

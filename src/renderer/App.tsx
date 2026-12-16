@@ -2852,7 +2852,7 @@ export function App() {
 
   // Theme state (loaded from main process on mount)
   const [themeMode, setThemeMode] = useState<ThemeMode>("dark");
-  const [visualTheme, setVisualTheme] = useState<VisualTheme>("warm");
+  const [visualTheme, setVisualTheme] = useState<VisualTheme>("calm");
   const [accentColor, setAccentColor] = useState<AccentColor>("cyan");
   const [transparencyEffectsEnabled, setTransparencyEffectsEnabled] = useState(true);
   const [uiDensity, setUiDensity] = useState<UiDensity>("focused");
@@ -3585,10 +3585,10 @@ export function App() {
   const isBrowserHost =
     typeof window !== "undefined" &&
     (window as Window & { coworkBrowserHost?: boolean }).coworkBrowserHost === true;
-  // Which rail destinations exist depends on the theme (Calm folds Devices into Team).
+  // Single canonical Calm shell: Light/Dark mode never alters navigation structure.
   const sidebarDestinationContext = useMemo(
-    () => ({ isCalm: visualTheme === "calm", isBrowserHost }),
-    [visualTheme, isBrowserHost],
+    () => ({ isCalm: true, isBrowserHost }),
+    [isBrowserHost],
   );
   // What Team asked the Devices view to open on: a device, or the pairing step. Read when
   // the view mounts and cleared once the user leaves it, so a later visit starts fresh.
@@ -3943,7 +3943,7 @@ export function App() {
       .then((settings) => {
         if (!settings) return;
         setThemeMode(settings.themeMode);
-        setVisualTheme(settings.visualTheme || "warm");
+        setVisualTheme("calm");
         setAccentColor(settings.accentColor);
       })
       .catch((error) => {
@@ -4065,7 +4065,7 @@ export function App() {
           return;
         }
         setThemeMode(settings.themeMode);
-        setVisualTheme(settings.visualTheme || "warm");
+        setVisualTheme("calm");
         setAccentColor(settings.accentColor);
         setTransparencyEffectsEnabled(settings.transparencyEffectsEnabled !== false);
         setUiDensity(settings.uiDensity || "focused");

@@ -11,7 +11,7 @@ function renderRail(props: Partial<SidebarRailProps> = {}) {
       activeId: "home",
       onNavigate: () => {},
       onOpenSettings: () => {},
-      initialPinnedIds: ["devices"],
+      initialPinnedIds: [],
       ...props,
     }),
   );
@@ -22,30 +22,24 @@ describe("SidebarRail", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders fixed destinations, then More, then pinned items, with Settings last", () => {
+  it("renders the 4 streamlined destinations (Chat, Outputs, Routines, Connections) with Settings last and no More clutter", () => {
     const markup = renderRail();
-    const order = ["Home", "Inbox", "Bots", "Automations", "More", "Devices", "Settings"].map(
-      (label) => markup.indexOf(`aria-label="${label}"`),
+    const order = ["Chat", "Outputs", "Routines", "Connections", "Settings"].map((label) =>
+      markup.indexOf(`aria-label="${label}"`),
     );
 
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(markup).toContain('class="sidebar-rail-divider"');
+    expect(markup).not.toContain('aria-label="More"');
     expect(markup).not.toContain('aria-label="Mission Control"');
-    expect(markup).not.toContain('aria-label="Library"');
+    expect(markup).not.toContain('aria-label="Devices"');
   });
 
   it("marks the active destination as the current page", () => {
     const markup = renderRail({ activeId: "automations" });
     expect(markup).toMatch(
-      /class="sidebar-rail-btn active"[^>]*aria-current="page"[^>]*aria-label="Automations"/,
+      /class="sidebar-rail-btn active"[^>]*aria-current="page"[^>]*aria-label="Routines"/,
     );
-  });
-
-  it("highlights More while an unpinned More destination is open", () => {
-    const markup = renderRail({ activeId: "missionControl", initialPinnedIds: [] });
-    expect(markup).toMatch(/class="sidebar-rail-btn active"[^>]*aria-expanded="false"/);
-    expect(markup).not.toContain("sidebar-rail-divider");
   });
 
   it("shows an installable update as its own item above Settings", () => {
@@ -67,45 +61,31 @@ describe("SidebarRail", () => {
     expect(markup).toContain("sidebar-rail-dot");
   });
 
-  it("adds Library in the Calm theme", () => {
-    vi.stubGlobal("document", {
-      documentElement: { classList: { contains: (name: string) => name === "visual-calm" } },
-    });
+  it("shows icons only, naming each destination in its tooltip with Ctrl+1–4", () => {
     const markup = renderRail();
-    expect(markup).toContain('aria-label="Library"');
-  });
-
-  it("shows icons only, naming each destination in its tooltip", () => {
-    const markup = renderRail({ initialPinnedIds: ["missionControl"] });
     expect(markup).not.toContain("sidebar-rail-label");
+    expect(markup).toMatch(/aria-keyshortcuts="Control\+1" data-tooltip="Chat \(Ctrl\+1\)"/);
+    expect(markup).toMatch(/aria-keyshortcuts="Control\+2" data-tooltip="Outputs \(Ctrl\+2\)"/);
+    expect(markup).toMatch(/aria-keyshortcuts="Control\+3" data-tooltip="Routines \(Ctrl\+3\)"/);
     expect(markup).toMatch(
-      /aria-label="Mission Control"[^>]*data-tooltip="Mission Control \(Ctrl\+5\)"/,
+      /aria-keyshortcuts="Control\+4" data-tooltip="Connections \(Ctrl\+4\)"/,
     );
-    expect(markup).toMatch(/aria-label="More"[^>]*data-tooltip="More"/);
-  });
-
-  it("numbers the rail for Ctrl+1–9, pinned items included", () => {
-    const markup = renderRail();
-    expect(markup).toMatch(/aria-keyshortcuts="Control\+1" data-tooltip="Home \(Ctrl\+1\)"/);
-    expect(markup).toMatch(/aria-keyshortcuts="Control\+5" data-tooltip="Devices \(Ctrl\+5\)"/);
-    // More and Settings aren't destinations to number.
-    expect(markup).not.toMatch(/aria-label="More"[^>]*aria-keyshortcuts/);
     expect(markup).not.toMatch(/aria-label="Settings"[^>]*aria-keyshortcuts/);
   });
 
   it("uses ⌘ on macOS", () => {
     vi.stubGlobal("window", { electronAPI: { getPlatform: () => "darwin" } });
     const markup = renderRail();
-    expect(markup).toMatch(/aria-keyshortcuts="Meta\+2" data-tooltip="Inbox \(⌘2\)"/);
+    expect(markup).toMatch(/aria-keyshortcuts="Meta\+2" data-tooltip="Outputs \(⌘2\)"/);
   });
 
   it("follows a saved order, and the shortcuts follow it", () => {
     const markup = renderRail({ initialRailOrder: ["automations", "home"] });
-    const order = ["Automations", "Home", "Inbox", "Bots"].map((label) =>
+    const order = ["Routines", "Chat", "Outputs", "Connections"].map((label) =>
       markup.indexOf(`aria-label="${label}"`),
     );
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(markup).toMatch(/data-tooltip="Automations \(Ctrl\+1\)"/);
+    expect(markup).toMatch(/data-tooltip="Routines \(Ctrl\+1\)"/);
   });
 
   it("marks Settings as the current page while Settings is open", () => {
@@ -116,10 +96,9 @@ describe("SidebarRail", () => {
     expect(renderRail()).not.toMatch(/aria-current="page"[^>]*aria-label="Settings"/);
   });
 
-  it("lets destinations be dragged, but not More or Settings", () => {
+  it("lets destinations be dragged, but not Settings", () => {
     const markup = renderRail();
-    expect(markup).toMatch(/draggable="true"[^>]*aria-label="Home"/);
-    expect(markup).not.toMatch(/draggable="true"[^>]*aria-label="More"/);
+    expect(markup).toMatch(/draggable="true"[^>]*aria-label="Chat"/);
     expect(markup).not.toMatch(/draggable="true"[^>]*aria-label="Settings"/);
   });
 });

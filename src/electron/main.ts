@@ -1838,6 +1838,17 @@ function isStartupQuietMode(): boolean {
   );
 }
 
+/**
+ * Legacy/experimental background subsystems (Core ML experiment/mining harness,
+ * Pulse telemetry, Subconscious loop, Chronicle capture, Ambient monitoring,
+ * Strategic planner, Mission Control, Awareness, Knowledge Graph) are skipped
+ * on default desktop startup for fast, predictable boot and lower idle RAM.
+ * Set COWORK_LEGACY_SERVICES=1 to re-enable them when needed.
+ */
+function isLegacyBackgroundServicesEnabled(): boolean {
+  return isEnvFlagEnabled("COWORK_LEGACY_SERVICES");
+}
+
 installProcessErrorGuards();
 
 // Chromium networking uses its own certificate store. Node fetch/HTTPS trust is
@@ -2418,8 +2429,14 @@ if (isMacSafeStorageMigrationWorker) {
         task: () => Promise<void>;
       }> = [];
       const startupQuietMode = isStartupQuietMode();
+      const legacyBackgroundServicesEnabled = isLegacyBackgroundServicesEnabled();
       if (startupQuietMode) {
         logger.info("Startup quiet mode enabled; background autostart is disabled.");
+      }
+      if (!legacyBackgroundServicesEnabled) {
+        logger.info(
+          "Streamlined boot active: legacy/experimental background services are disabled (set COWORK_LEGACY_SERVICES=1 to enable).",
+        );
       }
       const deferStartupTask = (name: string, task: () => Promise<void>): void => {
         deferredStartupTasks.push({ name, task });
@@ -2656,17 +2673,19 @@ if (isMacSafeStorageMigrationWorker) {
       // One lifecycle-owned instance serves the timer and the Settings IPC, so a
       // user decision and an in-flight delivery share one fence and one shutdown.
       // Opt-in telemetry must never block startup; Settings then reports it unavailable.
-      try {
-        pulseService = new PulseService(dbManager.getDatabase(), {
-          version: app.getVersion(),
-          runtime: "desktop",
-        });
-        pulseService.start();
-      } catch (error) {
-        pulseService = null;
-        logger.warn("CoWork Pulse could not start; reporting stays paused this session.", {
-          error: error instanceof Error ? error.message : String(error),
-        });
+      if (legacyBackgroundServicesEnabled) {
+        try {
+          pulseService = new PulseService(dbManager.getDatabase(), {
+            version: app.getVersion(),
+            runtime: "desktop",
+          });
+          pulseService.start();
+        } catch (error) {
+          pulseService = null;
+          logger.warn("CoWork Pulse could not start; reporting stays paused this session.", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
       healResettableSecureSettings();
       {
@@ -2702,66 +2721,68 @@ if (isMacSafeStorageMigrationWorker) {
         hostWorkspaceRepository = new WorkspaceRepository(db);
         hostTaskRepository = new TaskRepository(db);
         hostTaskEventReplayRepository = new TaskEventReplayRepository(db);
-        const automationProfileRepo = new AutomationProfileRepository(db);
-        const coreTraceRepo = new CoreTraceRepository(db);
-        const coreMemoryCandidateRepo = new CoreMemoryCandidateRepository(db);
-        const coreMemoryDistillRunRepo = new CoreMemoryDistillRunRepository(db);
-        const coreMemoryScopeStateRepo = new CoreMemoryScopeStateRepository(db);
-        const coreFailureRecordRepo = new CoreFailureRecordRepository(db);
-        const coreFailureClusterRepo = new CoreFailureClusterRepository(db);
-        const coreEvalCaseRepo = new CoreEvalCaseRepository(db);
-        const coreHarnessExperimentRepo = new CoreHarnessExperimentRepository(db);
-        const coreRegressionGateRepo = new CoreRegressionGateRepository(db);
-        const coreLearningsRepo = new CoreLearningsRepository(db);
-        const coreMemoryScopeResolver = new CoreMemoryScopeResolver();
-        coreTraceService = new CoreTraceService(coreTraceRepo);
-        coreMemoryCandidateService = new CoreMemoryCandidateService(
-          coreTraceRepo,
-          coreMemoryCandidateRepo,
-          coreMemoryScopeResolver,
-        );
-        coreMemoryDistiller = new CoreMemoryDistiller(
-          coreTraceRepo,
-          coreMemoryCandidateRepo,
-          coreMemoryDistillRunRepo,
-          coreMemoryScopeStateRepo,
-          automationProfileRepo,
-          hostWorkspaceRepository,
-          coreMemoryScopeResolver,
-        );
-        coreFailureMiningService = new CoreFailureMiningService(
-          coreTraceRepo,
-          coreFailureRecordRepo,
-        );
-        coreFailureClusterService = new CoreFailureClusterService(
-          coreFailureRecordRepo,
-          coreFailureClusterRepo,
-        );
-        coreEvalCaseService = new CoreEvalCaseService(coreFailureClusterRepo, coreEvalCaseRepo);
-        coreLearningsService = new CoreLearningsService(coreLearningsRepo);
-        coreHarnessExperimentService = new CoreHarnessExperimentService(
-          coreFailureClusterRepo,
-          coreHarnessExperimentRepo,
-          automationProfileRepo,
-        );
-        const coreRegressionGateService = new CoreRegressionGateService(coreRegressionGateRepo);
-        coreHarnessExperimentRunner = new CoreHarnessExperimentRunner(
-          coreHarnessExperimentRepo,
-          coreHarnessExperimentService,
-          coreFailureClusterRepo,
-          coreEvalCaseRepo,
-          automationProfileRepo,
-          coreRegressionGateService,
-          coreLearningsService,
-        );
-        coreLearningPipelineService = new CoreLearningPipelineService(
-          coreFailureMiningService,
-          coreFailureClusterService,
-          coreEvalCaseService,
-          coreHarnessExperimentService,
-          coreLearningsService,
-        );
-        logger.info("Core trace services initialized");
+        if (legacyBackgroundServicesEnabled) {
+          const automationProfileRepo = new AutomationProfileRepository(db);
+          const coreTraceRepo = new CoreTraceRepository(db);
+          const coreMemoryCandidateRepo = new CoreMemoryCandidateRepository(db);
+          const coreMemoryDistillRunRepo = new CoreMemoryDistillRunRepository(db);
+          const coreMemoryScopeStateRepo = new CoreMemoryScopeStateRepository(db);
+          const coreFailureRecordRepo = new CoreFailureRecordRepository(db);
+          const coreFailureClusterRepo = new CoreFailureClusterRepository(db);
+          const coreEvalCaseRepo = new CoreEvalCaseRepository(db);
+          const coreHarnessExperimentRepo = new CoreHarnessExperimentRepository(db);
+          const coreRegressionGateRepo = new CoreRegressionGateRepository(db);
+          const coreLearningsRepo = new CoreLearningsRepository(db);
+          const coreMemoryScopeResolver = new CoreMemoryScopeResolver();
+          coreTraceService = new CoreTraceService(coreTraceRepo);
+          coreMemoryCandidateService = new CoreMemoryCandidateService(
+            coreTraceRepo,
+            coreMemoryCandidateRepo,
+            coreMemoryScopeResolver,
+          );
+          coreMemoryDistiller = new CoreMemoryDistiller(
+            coreTraceRepo,
+            coreMemoryCandidateRepo,
+            coreMemoryDistillRunRepo,
+            coreMemoryScopeStateRepo,
+            automationProfileRepo,
+            hostWorkspaceRepository,
+            coreMemoryScopeResolver,
+          );
+          coreFailureMiningService = new CoreFailureMiningService(
+            coreTraceRepo,
+            coreFailureRecordRepo,
+          );
+          coreFailureClusterService = new CoreFailureClusterService(
+            coreFailureRecordRepo,
+            coreFailureClusterRepo,
+          );
+          coreEvalCaseService = new CoreEvalCaseService(coreFailureClusterRepo, coreEvalCaseRepo);
+          coreLearningsService = new CoreLearningsService(coreLearningsRepo);
+          coreHarnessExperimentService = new CoreHarnessExperimentService(
+            coreFailureClusterRepo,
+            coreHarnessExperimentRepo,
+            automationProfileRepo,
+          );
+          const coreRegressionGateService = new CoreRegressionGateService(coreRegressionGateRepo);
+          coreHarnessExperimentRunner = new CoreHarnessExperimentRunner(
+            coreHarnessExperimentRepo,
+            coreHarnessExperimentService,
+            coreFailureClusterRepo,
+            coreEvalCaseRepo,
+            automationProfileRepo,
+            coreRegressionGateService,
+            coreLearningsService,
+          );
+          coreLearningPipelineService = new CoreLearningPipelineService(
+            coreFailureMiningService,
+            coreFailureClusterService,
+            coreEvalCaseService,
+            coreHarnessExperimentService,
+            coreLearningsService,
+          );
+          logger.info("Core trace services initialized");
+        }
       } catch (error) {
         logger.error("Failed to initialize core trace services:", error);
       }
@@ -2948,15 +2969,17 @@ if (isMacSafeStorageMigrationWorker) {
         logger.error("Failed to initialize meeting artifacts service:", error);
       }
 
-      try {
-        const chronicleSettings = ChronicleSettingsManager.loadSettings();
-        await ChronicleCaptureService.getInstance().applySettings(chronicleSettings);
-        ChronicleMemoryService.getInstance().applySettings(chronicleSettings);
-        logger.info(
-          `Chronicle initialized (enabled=${chronicleSettings.enabled}, mode=${chronicleSettings.mode})`,
-        );
-      } catch (error) {
-        logger.warn("Failed to initialize Chronicle:", error);
+      if (legacyBackgroundServicesEnabled) {
+        try {
+          const chronicleSettings = ChronicleSettingsManager.loadSettings();
+          await ChronicleCaptureService.getInstance().applySettings(chronicleSettings);
+          ChronicleMemoryService.getInstance().applySettings(chronicleSettings);
+          logger.info(
+            `Chronicle initialized (enabled=${chronicleSettings.enabled}, mode=${chronicleSettings.mode})`,
+          );
+        } catch (error) {
+          logger.warn("Failed to initialize Chronicle:", error);
+        }
       }
 
       logStartupLane("blocking_startup", { event: "optional_services_ready" });
@@ -3133,63 +3156,65 @@ if (isMacSafeStorageMigrationWorker) {
         }
       }
 
-      try {
-        subconsciousLoopService = new SubconsciousLoopService(dbManager.getDatabase(), {
-          notify: async ({ type, title, message, taskId, workspaceId }) => {
-            const notificationService = getNotificationService();
-            if (notificationService) {
-              try {
-                await notificationService.add({
-                  type,
-                  title,
-                  message,
-                  taskId,
-                  workspaceId,
-                });
-              } catch (error) {
-                console.error("[Main] Failed to add subconscious notification:", error);
+      if (legacyBackgroundServicesEnabled) {
+        try {
+          subconsciousLoopService = new SubconsciousLoopService(dbManager.getDatabase(), {
+            notify: async ({ type, title, message, taskId, workspaceId }) => {
+              const notificationService = getNotificationService();
+              if (notificationService) {
+                try {
+                  await notificationService.add({
+                    type,
+                    title,
+                    message,
+                    taskId,
+                    workspaceId,
+                  });
+                } catch (error) {
+                  console.error("[Main] Failed to add subconscious notification:", error);
+                }
+              } else {
+                try {
+                  trayManager.showNotification(title, message, taskId);
+                } catch (error) {
+                  console.error("[Main] Failed to show subconscious desktop notification:", error);
+                }
               }
-            } else {
-              try {
-                trayManager.showNotification(title, message, taskId);
-              } catch (error) {
-                console.error("[Main] Failed to show subconscious desktop notification:", error);
-              }
-            }
-          },
-          isUserFocused: () =>
-            BrowserWindow.getAllWindows().some(
-              (window) => !window.isDestroyed() && window.isFocused(),
-            ),
-          getTriggerService: () => eventTriggerService,
-          getGlobalRoot: () => getUserDataDir(),
-          automationProfileRepo: new AutomationProfileRepository(dbManager.getDatabase()),
-          coreTraceService: coreTraceService || undefined,
-          coreMemoryCandidateService: coreMemoryCandidateService || undefined,
-          coreMemoryDistiller: coreMemoryDistiller || undefined,
-          coreLearningPipelineService: coreLearningPipelineService || undefined,
-        });
-        if (startupQuietMode) {
-          logger.info("SubconsciousLoopService initialized (quiet mode; not started)");
-        } else {
-          // start() attaches the daemon and migrates synchronously; its remaining
-          // maintenance runs alongside the first window instead of delaying it.
-          void subconsciousLoopService
-            .start(agentDaemon)
-            .then(() => logger.info("SubconsciousLoopService initialized"))
-            .catch((error) => logger.error("Failed to start SubconsciousLoopService:", error));
+            },
+            isUserFocused: () =>
+              BrowserWindow.getAllWindows().some(
+                (window) => !window.isDestroyed() && window.isFocused(),
+              ),
+            getTriggerService: () => eventTriggerService,
+            getGlobalRoot: () => getUserDataDir(),
+            automationProfileRepo: new AutomationProfileRepository(dbManager.getDatabase()),
+            coreTraceService: coreTraceService || undefined,
+            coreMemoryCandidateService: coreMemoryCandidateService || undefined,
+            coreMemoryDistiller: coreMemoryDistiller || undefined,
+            coreLearningPipelineService: coreLearningPipelineService || undefined,
+          });
+          if (startupQuietMode) {
+            logger.info("SubconsciousLoopService initialized (quiet mode; not started)");
+          } else {
+            // start() attaches the daemon and migrates synchronously; its remaining
+            // maintenance runs alongside the first window instead of delaying it.
+            void subconsciousLoopService
+              .start(agentDaemon)
+              .then(() => logger.info("SubconsciousLoopService initialized"))
+              .catch((error) => logger.error("Failed to start SubconsciousLoopService:", error));
+          }
+        } catch (error) {
+          logger.error("Failed to initialize SubconsciousLoopService:", error);
         }
-      } catch (error) {
-        logger.error("Failed to initialize SubconsciousLoopService:", error);
-      }
 
-      // Initialize Knowledge Graph Service for structured entity/relationship memory
-      try {
-        KnowledgeGraphService.initialize(dbManager.getDatabase());
-        logger.info("Knowledge Graph Service initialized");
-      } catch (error) {
-        logger.error("Failed to initialize Knowledge Graph Service:", error);
-        // Don't fail app startup if KG init fails
+        // Initialize Knowledge Graph Service for structured entity/relationship memory
+        try {
+          KnowledgeGraphService.initialize(dbManager.getDatabase());
+          logger.info("Knowledge Graph Service initialized");
+        } catch (error) {
+          logger.error("Failed to initialize Knowledge Graph Service:", error);
+          // Don't fail app startup if KG init fails
+        }
       }
 
       logStartupLane("blocking_startup", { event: "background_loops_ready" });
@@ -3974,8 +3999,8 @@ if (isMacSafeStorageMigrationWorker) {
         setHeartbeatSignalEmitter(
           async (input) => (await heartbeatService?.submitSignalForAll(input)) ?? [],
         );
-        if (startupQuietMode) {
-          logger.info("HeartbeatService initialized (quiet mode; not started)");
+        if (startupQuietMode || !legacyBackgroundServicesEnabled) {
+          logger.info("HeartbeatService initialized (streamlined/quiet boot; not started)");
         } else {
           await automationRuntime.start("heartbeat");
         }
@@ -3986,42 +4011,44 @@ if (isMacSafeStorageMigrationWorker) {
 
         // Initialize AwarenessService after Heartbeat so its debounced wakes reach the pulse.
         // Awareness is a signal producer only.
-        try {
-          awarenessService = AwarenessService.initialize({
-            getDefaultWorkspaceId: () => {
-              try {
-                const workspaceRepo = new WorkspaceStore(dbManager.getDatabase());
-                const workspaces = workspaceRepo.findAll();
-                return (
-                  workspaces.find(
-                    (workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id),
-                  )?.id || workspaces[0]?.id
-                );
-              } catch {
-                return undefined;
-              }
-            },
-            onWakeHeartbeats: ({ text, mode, category, workspaceId }) => {
-              void submitHeartbeatSignalForAll({
-                text,
-                mode,
-                source: "hook",
-                category,
-                workspaceId,
-              }).catch((error) => {
-                logger.warn("Failed to wake heartbeats:", error);
-              });
-            },
-            log: (...args: unknown[]) => logger.debug("[Awareness]", ...args),
-          });
-          if (startupQuietMode) {
-            logger.info("AwarenessService initialized (quiet mode; not started)");
-          } else {
-            await awarenessService.start();
-            logger.info("AwarenessService initialized");
+        if (legacyBackgroundServicesEnabled) {
+          try {
+            awarenessService = AwarenessService.initialize({
+              getDefaultWorkspaceId: () => {
+                try {
+                  const workspaceRepo = new WorkspaceStore(dbManager.getDatabase());
+                  const workspaces = workspaceRepo.findAll();
+                  return (
+                    workspaces.find(
+                      (workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id),
+                    )?.id || workspaces[0]?.id
+                  );
+                } catch {
+                  return undefined;
+                }
+              },
+              onWakeHeartbeats: ({ text, mode, category, workspaceId }) => {
+                void submitHeartbeatSignalForAll({
+                  text,
+                  mode,
+                  source: "hook",
+                  category,
+                  workspaceId,
+                }).catch((error) => {
+                  logger.warn("Failed to wake heartbeats:", error);
+                });
+              },
+              log: (...args: unknown[]) => logger.debug("[Awareness]", ...args),
+            });
+            if (startupQuietMode) {
+              logger.info("AwarenessService initialized (quiet mode; not started)");
+            } else {
+              await awarenessService.start();
+              logger.info("AwarenessService initialized");
+            }
+          } catch (awarenessError) {
+            logger.error("Failed to initialize AwarenessService:", awarenessError);
           }
-        } catch (awarenessError) {
-          logger.error("Failed to initialize AwarenessService:", awarenessError);
         }
       } catch (error) {
         logger.error("Failed to initialize Heartbeat:", error);
@@ -4032,6 +4059,7 @@ if (isMacSafeStorageMigrationWorker) {
       // Setup Mission Control IPC handlers
       try {
         if (
+          !legacyBackgroundServicesEnabled ||
           !heartbeatService ||
           !coreTraceService ||
           !coreMemoryDistiller ||
@@ -4042,7 +4070,7 @@ if (isMacSafeStorageMigrationWorker) {
           !coreHarnessExperimentRunner ||
           !coreLearningsService
         ) {
-          logger.error("Mission Control handlers skipped: core automation services unavailable");
+          logger.info("Mission Control handlers skipped (streamlined boot)");
         } else {
           const db = dbManager.getDatabase();
           const agentRoleRepo = new AgentRoleRepository(db);
@@ -4124,11 +4152,6 @@ if (isMacSafeStorageMigrationWorker) {
             }
           };
           deferStartupTask("core-memory-distill", runCoreDistill);
-          deferStartupTask("storage-hygiene", async () => {
-            const pressure = await sampleHostResourcePressure(getUserDataDir());
-            if (shouldDeferBackgroundWork(pressure)) return;
-            await runStorageHygieneSweep({ userDataDir: getUserDataDir() });
-          });
           coreMemoryDistillTimer = setInterval(
             () => {
               void runCoreDistill();
@@ -4140,25 +4163,36 @@ if (isMacSafeStorageMigrationWorker) {
           if (coreMemoryDistiller) {
             logger.info("Core memory distillation not scheduled (quiet mode)");
           }
-          deferStartupTask("core-memory-cleanup", runCoreMemoryCleanup);
+          if (legacyBackgroundServicesEnabled) {
+            deferStartupTask("core-memory-cleanup", runCoreMemoryCleanup);
+          }
+        }
+        if (!startupQuietMode) {
+          deferStartupTask("storage-hygiene", async () => {
+            const pressure = await sampleHostResourcePressure(getUserDataDir());
+            if (shouldDeferBackgroundWork(pressure)) return;
+            await runStorageHygieneSweep({ userDataDir: getUserDataDir() });
+          });
         }
       } catch (error) {
         logger.error("Failed to schedule core memory distillation:", error);
       }
 
-      try {
-        strategicPlannerService = new StrategicPlannerService({
-          db: dbManager.getDatabase(),
-          agentDaemon,
-          log: (...args) => logger.info(...args),
-          recordAutomationOutcome: async (outcome) => automationOutcomeService?.record(outcome),
-        });
-        setStrategicPlannerService(strategicPlannerService);
-        automationRuntime.register("strategic_planner", strategicPlannerService);
-        await automationRuntime.start("strategic_planner");
-        logger.info("Strategic Planner initialized");
-      } catch (error) {
-        logger.error("Failed to initialize Strategic Planner:", error);
+      if (legacyBackgroundServicesEnabled) {
+        try {
+          strategicPlannerService = new StrategicPlannerService({
+            db: dbManager.getDatabase(),
+            agentDaemon,
+            log: (...args) => logger.info(...args),
+            recordAutomationOutcome: async (outcome) => automationOutcomeService?.record(outcome),
+          });
+          setStrategicPlannerService(strategicPlannerService);
+          automationRuntime.register("strategic_planner", strategicPlannerService);
+          await automationRuntime.start("strategic_planner");
+          logger.info("Strategic Planner initialized");
+        } catch (error) {
+          logger.error("Failed to initialize Strategic Planner:", error);
+        }
       }
 
       logStartupLane("blocking_startup", { event: "strategic_planner_ready" });
@@ -4723,86 +4757,88 @@ if (isMacSafeStorageMigrationWorker) {
           },
           log: (...args: unknown[]) => logger.debug("[MailboxAutomationHub]", ...args),
         });
-        ambientMonitoringService = new AmbientMonitoringService({
-          listWorkspaces: () =>
-            workspaceRepo
-              .findAll()
-              .filter(
-                (workspace) =>
-                  workspace.path &&
-                  !workspace.isTemp &&
-                  !isTempWorkspaceId(workspace.id) &&
-                  !isManagedScheduledWorkspacePath(workspace.path, getUserDataDir()),
-              )
-              .map((workspace) => ({
-                workspaceId: workspace.id,
-                workspacePath: workspace.path,
-                name: workspace.name,
-              })),
-          getDefaultWorkspaceId: () => resolveDefaultWorkspace()?.id ?? TEMP_WORKSPACE_ID,
-          recordActivity: ({ workspaceId, activityType, title, description, metadata }) => {
-            void activityRepo
-              .create({
-                workspaceId,
-                actorType: "system",
-                activityType,
-                title,
-                description,
-                metadata,
-              })
-              .catch((error: unknown) => logger.warn("Failed to record activity:", error));
-          },
-          emitTrigger: (event) => {
-            void currentTriggerService.evaluateEvent(event);
-            // A workspace file changed: memories saved from it are flagged (WP15).
-            const workspaceId = String(event.fields.workspaceId ?? "");
-            const relPath = String(event.fields.path ?? "");
-            if (event.source === "file_change" && workspaceId && relPath) {
-              const workspacePath = workspaceRepo.findById(workspaceId)?.path;
-              if (workspacePath) {
-                void MemorySourceRecheckService.getDefault()
-                  .onFileChanged({
-                    workspaceId,
-                    relPath,
-                    absolutePath: path.join(workspacePath, relPath),
-                  })
-                  .catch((error) => logger.debug("Memory source recheck failed:", error));
+        if (legacyBackgroundServicesEnabled) {
+          ambientMonitoringService = new AmbientMonitoringService({
+            listWorkspaces: () =>
+              workspaceRepo
+                .findAll()
+                .filter(
+                  (workspace) =>
+                    workspace.path &&
+                    !workspace.isTemp &&
+                    !isTempWorkspaceId(workspace.id) &&
+                    !isManagedScheduledWorkspacePath(workspace.path, getUserDataDir()),
+                )
+                .map((workspace) => ({
+                  workspaceId: workspace.id,
+                  workspacePath: workspace.path,
+                  name: workspace.name,
+                })),
+            getDefaultWorkspaceId: () => resolveDefaultWorkspace()?.id ?? TEMP_WORKSPACE_ID,
+            recordActivity: ({ workspaceId, activityType, title, description, metadata }) => {
+              void activityRepo
+                .create({
+                  workspaceId,
+                  actorType: "system",
+                  activityType,
+                  title,
+                  description,
+                  metadata,
+                })
+                .catch((error: unknown) => logger.warn("Failed to record activity:", error));
+            },
+            emitTrigger: (event) => {
+              void currentTriggerService.evaluateEvent(event);
+              // A workspace file changed: memories saved from it are flagged (WP15).
+              const workspaceId = String(event.fields.workspaceId ?? "");
+              const relPath = String(event.fields.path ?? "");
+              if (event.source === "file_change" && workspaceId && relPath) {
+                const workspacePath = workspaceRepo.findById(workspaceId)?.path;
+                if (workspacePath) {
+                  void MemorySourceRecheckService.getDefault()
+                    .onFileChanged({
+                      workspaceId,
+                      relPath,
+                      absolutePath: path.join(workspacePath, relPath),
+                    })
+                    .catch((error) => logger.debug("Memory source recheck failed:", error));
+                }
               }
-            }
-          },
-          wakeHeartbeats: ({ text, mode, workspaceId, category }) => {
-            void submitHeartbeatSignalForAll({
-              text,
-              mode,
-              source: "hook",
-              workspaceId,
-              category,
-            }).catch((error) => {
-              logger.warn("Failed to wake heartbeats:", error);
-            });
-          },
-          captureAwarenessEvent: ({
-            source,
-            workspaceId,
-            title,
-            summary,
-            sensitivity,
-            payload,
-            tags,
-          }) => {
-            awarenessService?.captureEvent({
+            },
+            wakeHeartbeats: ({ text, mode, workspaceId, category }) => {
+              void submitHeartbeatSignalForAll({
+                text,
+                mode,
+                source: "hook",
+                workspaceId,
+                category,
+              }).catch((error) => {
+                logger.warn("Failed to wake heartbeats:", error);
+              });
+            },
+            captureAwarenessEvent: ({
               source,
               workspaceId,
               title,
               summary,
-              sensitivity: sensitivity || "low",
+              sensitivity,
               payload,
               tags,
-            });
-          },
-          log: (...args: unknown[]) => console.log(...args),
-        });
-        await ambientMonitoringService.start();
+            }) => {
+              awarenessService?.captureEvent({
+                source,
+                workspaceId,
+                title,
+                summary,
+                sensitivity: sensitivity || "low",
+                payload,
+                tags,
+              });
+            },
+            log: (...args: unknown[]) => console.log(...args),
+          });
+          await ambientMonitoringService.start();
+        }
 
         // Daily Briefing
         dailyBriefingService = new DailyBriefingService(

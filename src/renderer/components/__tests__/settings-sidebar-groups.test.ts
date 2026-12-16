@@ -14,19 +14,30 @@ describe("settings sidebar groups", () => {
     }
   });
 
-  it("puts Memory with AI & Models and Skills with Skills & Tools", () => {
+  it("organizes settings into 5 plain-English sections with Memory in Safety & Privacy and Skills/PC Remote/Blender in Connections", () => {
     const groupOf = (tab: string) => settingsSidebarItems.find((item) => item.tab === tab)?.group;
     const tabsInGroup = (group: string) =>
       settingsSidebarItems.filter((item) => item.group === group).map((item) => item.tab);
 
-    expect(groupOf("memory")).toBe("AI & Models");
-    expect(tabsInGroup("AI & Models")).toEqual(["aimodels", "jev", "memory"]);
-    expect(tabsInGroup("Skills & Tools")).toEqual([
+    const uniqueGroups = [...new Set(settingsSidebarItems.map((item) => item.group))];
+    expect(uniqueGroups).toEqual([
+      "General",
+      "AI Brain",
+      "Connections",
+      "Safety & Privacy",
+      "Advanced",
+    ]);
+    expect(groupOf("memory")).toBe("Safety & Privacy");
+    expect(tabsInGroup("AI Brain")).toEqual(["aimodels"]);
+    expect(tabsInGroup("Connections")).toEqual([
       "addtools",
-      "customize",
-      "skills",
+      "integrations",
+      "pcremote",
+      "whatsapp",
+      "telegram",
       "mcp",
-      "tools",
+      "skills",
+      "browser",
     ]);
   });
 

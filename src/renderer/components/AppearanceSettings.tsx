@@ -52,11 +52,11 @@ interface AppearanceSettingsProps {
 
 export function AppearanceSettings({
   themeMode,
-  visualTheme,
+  visualTheme: _visualTheme,
   accentColor,
   transparencyEffectsEnabled,
   onThemeChange,
-  onVisualThemeChange,
+  onVisualThemeChange: _onVisualThemeChange,
   onAccentChange,
   onTransparencyEffectsEnabledChange,
   uiDensity,
@@ -85,7 +85,6 @@ export function AppearanceSettings({
   const [predictionsEnabled, setPredictionsEnabled] = useComposerPredictionsEnabled();
   const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
   const [currentLanguage, setCurrentLanguage] = useState<SupportedLanguage>("en");
-  const isModernVisualTheme = visualTheme === "warm" || visualTheme === "oblivion";
   const formatCompletedDate = (isoString?: string) => {
     if (!isoString) return null;
     try {
@@ -173,48 +172,6 @@ export function AppearanceSettings({
           they start.
         </p>
       </div>
-      {/* Visual Style */}
-      <div className="appearance-section">
-        <h4>Visual style</h4>
-        <div className="theme-switcher">
-          <button
-            className={`theme-option ${visualTheme === "terminal" ? "selected" : ""}`}
-            onClick={() => onVisualThemeChange("terminal")}
-          >
-            <div className="theme-option-preview terminal">
-              <div className="theme-option-preview-line code-line" />
-              <div className="theme-option-preview-line code-line" />
-              <div className="theme-option-preview-line code-line" />
-            </div>
-            <span className="theme-option-label">Terminal</span>
-          </button>
-
-          <button
-            className={`theme-option ${isModernVisualTheme ? "selected" : ""}`}
-            onClick={() => onVisualThemeChange("warm")}
-          >
-            <div className="theme-option-preview warm">
-              <div className="theme-option-preview-line ui-line" />
-              <div className="theme-option-preview-line ui-line" />
-              <div className="theme-option-preview-line ui-line" />
-            </div>
-            <span className="theme-option-label">Modern</span>
-          </button>
-
-          <button
-            className={`theme-option ${visualTheme === "calm" ? "selected" : ""}`}
-            onClick={() => onVisualThemeChange("calm")}
-          >
-            <div className="theme-option-preview calm">
-              <div className="theme-option-preview-line ui-line" />
-              <div className="theme-option-preview-line ui-line" />
-              <div className="theme-option-preview-line ui-line" />
-            </div>
-            <span className="theme-option-label">Calm</span>
-          </button>
-        </div>
-      </div>
-
       {/* Interface Density */}
       <div className="appearance-section">
         <h4>Interface density</h4>

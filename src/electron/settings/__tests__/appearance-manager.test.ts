@@ -234,4 +234,20 @@ describe("AppearanceManager settings", () => {
 
     expect(AppearanceManager.loadSettings().commandOutputStyle).toBe("terminal");
   });
+
+  it("normalizes legacy visual layouts (warm, terminal, oblivion) to the single canonical calm shell", () => {
+    for (const legacy of ["warm", "terminal", "oblivion"] as const) {
+      AppearanceManager.clearCache();
+      mocks.storedSettings = {
+        themeMode: "system",
+        visualTheme: legacy,
+        accentColor: "cyan",
+      };
+      expect(AppearanceManager.loadSettings().visualTheme).toBe("calm");
+    }
+
+    AppearanceManager.saveSettings({ visualTheme: "terminal" });
+    AppearanceManager.clearCache();
+    expect(AppearanceManager.loadSettings().visualTheme).toBe("calm");
+  });
 });
