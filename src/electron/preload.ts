@@ -1,3 +1,4 @@
+import type { RecoveryCommand, RecoveryResult } from "../shared/run-recovery";
 import type {
   ApproveCompletedTaskSkill,
   CompletedTaskSkillDraft,
@@ -7,6 +8,20 @@ import type {
   MissionBoardWorkflowDetails,
 } from "../shared/mission-board-workflow";
 import type { ComputerViewState } from "../shared/computer-view";
+import type {
+  WorkspaceProjectEnableRequest,
+  WorkspaceProjectOverview,
+  WorkspaceProjectPlan,
+  WorkspaceProjectSavePlanRequest,
+  WorkspaceProjectStartRequest,
+  WorkspaceProjectStartResult,
+} from "../shared/workspace-project";
+import type {
+  ProjectAcceptance,
+  ProjectAcceptRequest,
+  ProjectPreview,
+  ProjectPreviewRequest,
+} from "../shared/project-delivery";
 import {
   BROWSER_TOOLBAR_MENU_POPUP,
   type BrowserToolbarMenuAction,
@@ -37,6 +52,14 @@ import type {
   WatchdogSettings,
 } from "../shared/types";
 import type { AlwaysAllowedComputerUseApp } from "../shared/computer-use-contract";
+import type { LiveSessionStatus } from "../shared/live-session";
+import type {
+  LiveReadinessResult,
+  LiveSessionActionResult,
+  LiveSessionOptions,
+  LiveSessionSettingsPatch,
+  LiveSessionSettingsResult,
+} from "../shared/live-session-ipc";
 import type {
   StorageBreakdown,
   StorageClearCacheResult,
@@ -302,7 +325,7 @@ import type {
   PdfReviewSummary,
   TaskLearningProgress,
   UnifiedRecallResponse,
-  UnifiedRecallSourceType,
+  UnifiedRecallQuery,
   ChronicleSettings,
   ChronicleCaptureStatus,
   ChronicleTimelineFrame,
@@ -1509,6 +1532,7 @@ interface UpdateChannelSpecializationData {
 }
 
 interface ReadFileForViewerOptions {
+  artifactId?: string;
   enableImageOcr?: boolean;
   imageOcrMaxChars?: number;
   includeImageContent?: boolean;
@@ -1650,12 +1674,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_FILES, defaultPath),
 
   // File APIs
-  openFile: (filePath: string, workspacePath?: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.FILE_OPEN, filePath, workspacePath),
+  openFile: (filePath: string, workspacePath?: string, artifactId?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FILE_OPEN, filePath, workspacePath, artifactId),
   openFileWithApp: (filePath: string, workspacePath: string | undefined, appName: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.FILE_OPEN_WITH_APP, filePath, workspacePath, appName),
-  showInFinder: (filePath: string, workspacePath?: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.FILE_SHOW_IN_FINDER, filePath, workspacePath),
+  showInFinder: (filePath: string, workspacePath?: string, artifactId?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FILE_SHOW_IN_FINDER, filePath, workspacePath, artifactId),
   readFileForViewer: (
     filePath: string,
     workspacePath?: string,
@@ -2358,7 +2382,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
     workspaceId: string;
     files: Array<{ name: string; data: string; mimeType?: string }>;
   }) => ipcRenderer.invoke(IPC_CHANNELS.FILE_IMPORT_DATA_TO_WORKSPACE, data),
-  openDocumentEditorSession: (data: { filePath: string; workspacePath?: string }) =>
+  openDocumentEditorSession: (data: {
+    filePath: string;
+    workspacePath?: string;
+    artifactId?: string;
+  }) =>
     ipcRenderer.invoke(
       IPC_CHANNELS.DOCUMENT_OPEN_EDITOR_SESSION,
       data,
@@ -2842,6 +2870,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   wrapUpTask: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.TASK_WRAP_UP, id),
   pauseTask: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.TASK_PAUSE, id),
   resumeTask: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.TASK_RESUME, id),
+  recoverTaskRun: (command: RecoveryCommand) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_RECOVER_RUN, command),
   forkTaskSession: (data: {
     taskId: string;
     prompt?: string;
@@ -3522,6 +3552,24 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on(IPC_CHANNELS.MEETINGS_CHANGED, listener);
     return () => ipcRenderer.removeListener(IPC_CHANNELS.MEETINGS_CHANGED, listener);
   },
+  // Live session: talk to CoWork while it works in the app in front.
+  getLiveSessionSettings: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_GET_SETTINGS),
+  saveLiveSessionSettings: (patch: LiveSessionSettingsPatch) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_SAVE_SETTINGS, patch),
+  setLiveSessionTypesafeKey: (apiKey: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_SET_TYPESAFE_KEY, { apiKey }),
+  clearLiveSessionTypesafeKey: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_CLEAR_TYPESAFE_KEY),
+  getLiveSessionReadiness: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_GET_READINESS),
+  getLiveSessionOptions: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_GET_OPTIONS),
+  startLiveSession: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_START),
+  stopLiveSession: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_STOP),
+  getLiveSessionStatus: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_STATUS),
+  onLiveSessionStatusChanged: (callback: (status: LiveSessionStatus) => void) => {
+    const listener = (_: Any, status: LiveSessionStatus) => callback(status);
+    ipcRenderer.on(IPC_CHANNELS.LIVE_SESSION_STATUS_CHANGED, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.LIVE_SESSION_STATUS_CHANGED, listener);
+  },
   getGatewayUsers: (channelId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.GATEWAY_GET_USERS, channelId),
   getGatewayChats: (channelId: string) =>
@@ -3910,6 +3958,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   disconnectMCPServer: (serverId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MCP_DISCONNECT_SERVER, serverId),
   getMCPStatus: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_STATUS),
+  getMCPConnectorChoices: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_CONNECTOR_CHOICES),
   getMCPServerStatus: (serverId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_SERVER_STATUS, serverId),
   getMCPAllTools: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_ALL_TOOLS),
@@ -4163,6 +4212,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // Cron (Scheduled Tasks) APIs
   getCronStatus: () => ipcRenderer.invoke(IPC_CHANNELS.CRON_GET_STATUS),
+  previewCronSchedule: (schedule: CronSchedule) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CRON_PREVIEW_SCHEDULE, schedule),
   listCronJobs: (opts?: { includeDisabled?: boolean }) =>
     ipcRenderer.invoke(IPC_CHANNELS.CRON_LIST_JOBS, opts),
   getCronJob: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.CRON_GET_JOB, id),
@@ -5024,6 +5075,24 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW, taskId),
   cancelMissionBoardWorkflow: (taskId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW, taskId),
+
+  // Workspace projects
+  getWorkspaceProject: (workspaceId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_GET, workspaceId),
+  enableWorkspaceProject: (request: WorkspaceProjectEnableRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_ENABLE, request),
+  saveWorkspaceProjectPlan: (request: WorkspaceProjectSavePlanRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_SAVE_PLAN, request),
+  startWorkspaceProject: (request: WorkspaceProjectStartRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_START, request),
+  stopWorkspaceProject: (projectId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_STOP, projectId),
+  getWorkspaceProjectOverview: (projectId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_OVERVIEW, projectId),
+  previewProjectRevision: (request: ProjectPreviewRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_PREVIEW, request),
+  acceptProjectRevision: (request: ProjectAcceptRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_ACCEPT, request),
   moveTaskToColumn: (taskId: string, column: TaskBoardColumn) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_MOVE_COLUMN, taskId, column),
   setTaskPriority: (taskId: string, priority: number) =>
@@ -5043,12 +5112,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
 
   // Unified recall
-  queryUnifiedRecall: (query: {
-    workspaceId?: string;
-    query: string;
-    limit?: number;
-    sourceTypes?: UnifiedRecallSourceType[];
-  }) =>
+  queryUnifiedRecall: (query: UnifiedRecallQuery) =>
     ipcRenderer.invoke(IPC_CHANNELS.UNIFIED_RECALL_QUERY, query) as Promise<UnifiedRecallResponse>,
 
   // LLM routing observability
@@ -5273,6 +5337,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // File Hub
   listHubFiles: (options: Any) => ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_LIST, options),
+  listLibraryArtifacts: (request: import("../shared/file-hub").LibraryArtifactRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_ARTIFACTS, request),
   searchHubFiles: (query: string, sources?: string[], workspaceId?: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_SEARCH, { query, sources, workspaceId }),
   searchWorkspaceFiles: (
@@ -5754,6 +5820,9 @@ export interface BrowserWorkbenchInspectTarget {
 export type { HeartbeatStatus, HeartbeatResult, HeartbeatEvent, AgentAutonomyLevel };
 
 export interface ElectronAPI {
+  listLibraryArtifacts: (
+    request: import("../shared/file-hub").LibraryArtifactRequest,
+  ) => Promise<import("../shared/file-hub").LibraryArtifactPage>;
   personalApps?: import("../shared/personal-apps").PersonalAppsAPI;
   listHubFiles: (
     options: import("./file-hub/types").FileHubListOptions,
@@ -5796,13 +5865,13 @@ export interface ElectronAPI {
       thumbnailDataUrl?: string;
     }>
   >;
-  openFile: (filePath: string, workspacePath?: string) => Promise<string>;
+  openFile: (filePath: string, workspacePath?: string, artifactId?: string) => Promise<string>;
   openFileWithApp: (
     filePath: string,
     workspacePath: string | undefined,
     appName: string,
   ) => Promise<string>;
-  showInFinder: (filePath: string, workspacePath?: string) => Promise<void>;
+  showInFinder: (filePath: string, workspacePath?: string, artifactId?: string) => Promise<void>;
   readFileForViewer: (
     filePath: string,
     workspacePath?: string,
@@ -6244,6 +6313,7 @@ export interface ElectronAPI {
   openDocumentEditorSession: (data: {
     filePath: string;
     workspacePath?: string;
+    artifactId?: string;
   }) => Promise<DocumentEditorSession>;
   startDocumentEditTask: (data: DocumentEditRequest) => Promise<Any>;
   getMailboxSyncStatus: () => Promise<MailboxSyncStatus>;
@@ -6545,6 +6615,7 @@ export interface ElectronAPI {
   wrapUpTask: (id: string) => Promise<void>;
   pauseTask: (id: string) => Promise<void>;
   resumeTask: (id: string) => Promise<void>;
+  recoverTaskRun: (command: RecoveryCommand) => Promise<RecoveryResult>;
   forkTaskSession: (data: {
     taskId: string;
     prompt?: string;
@@ -6671,12 +6742,7 @@ export interface ElectronAPI {
     action: "retry" | "skip" | "stop" | "drift",
     message?: string,
   ) => Promise<void>;
-  queryUnifiedRecall: (query: {
-    workspaceId?: string;
-    query: string;
-    limit?: number;
-    sourceTypes?: UnifiedRecallSourceType[];
-  }) => Promise<UnifiedRecallResponse>;
+  queryUnifiedRecall: (query: UnifiedRecallQuery) => Promise<UnifiedRecallResponse>;
   listTerminalTabs: (workspaceId: string, taskId?: string) => Promise<ShellSessionInfo[]>;
   createTerminalTab: (data: {
     workspaceId: string;
@@ -7166,6 +7232,18 @@ export interface ElectronAPI {
   writeMeetingNotes: (artifactId: string) => Promise<{ taskId: string } | null>;
   onMeetingRecorderChanged: (callback: (status: MeetingRecorderStatus) => void) => () => void;
   onMeetingArtifactsChanged: (callback: () => void) => () => void;
+  getLiveSessionSettings: () => Promise<LiveSessionSettingsResult>;
+  saveLiveSessionSettings: (patch: LiveSessionSettingsPatch) => Promise<LiveSessionSettingsResult>;
+  /** Stores the TypeSafe key (or a vault reference) encrypted; it is never read back. */
+  setLiveSessionTypesafeKey: (apiKey: string) => Promise<LiveSessionSettingsResult>;
+  clearLiveSessionTypesafeKey: () => Promise<LiveSessionSettingsResult>;
+  getLiveSessionReadiness: () => Promise<LiveReadinessResult>;
+  getLiveSessionOptions: () => Promise<LiveSessionOptions>;
+  /** Starts a session with the app in front. */
+  startLiveSession: () => Promise<LiveSessionActionResult>;
+  stopLiveSession: () => Promise<LiveSessionActionResult>;
+  getLiveSessionStatus: () => Promise<LiveSessionStatus>;
+  onLiveSessionStatusChanged: (callback: (status: LiveSessionStatus) => void) => () => void;
   getGatewayUsers: (channelId: string) => Promise<Any[]>;
   getGatewayChats: (channelId: string) => Promise<Array<{ chatId: string; lastTimestamp: number }>>;
   sendGatewayTestMessage: (data: {
@@ -7919,6 +7997,7 @@ export interface ElectronAPI {
   connectMCPServer: (serverId: string) => Promise<void>;
   disconnectMCPServer: (serverId: string) => Promise<void>;
   getMCPStatus: () => Promise<MCPServerStatus[]>;
+  getMCPConnectorChoices: () => Promise<import("./mcp/types").MCPConnectorChoice[]>;
   getMCPServerStatus: (serverId: string) => Promise<MCPServerStatus | null>;
   getMCPAllTools: () => Promise<MCPTool[]>;
   getMCPServerTools: (serverId: string) => Promise<MCPTool[]>;
@@ -8154,6 +8233,9 @@ export interface ElectronAPI {
   onTrayOpenAbout: (callback: () => void) => () => void;
   // Cron (Scheduled Tasks)
   getCronStatus: () => Promise<CronStatusSummary>;
+  previewCronSchedule: (
+    schedule: CronSchedule,
+  ) => Promise<import("./cron/types").CronSchedulePreview>;
   listCronJobs: (opts?: { includeDisabled?: boolean }) => Promise<CronJob[]>;
   getCronJob: (id: string) => Promise<CronJob | null>;
   addCronJob: (
@@ -9094,6 +9176,20 @@ export interface ElectronAPI {
   createMissionBoardWorkflow: (input: CreateMissionBoardWorkflow) => Promise<Task>;
   getMissionBoardWorkflow: (taskId: string) => Promise<MissionBoardWorkflowDetails>;
   cancelMissionBoardWorkflow: (taskId: string) => Promise<MissionBoardWorkflowDetails>;
+  getWorkspaceProject: (workspaceId: string) => Promise<WorkspaceProjectOverview | null>;
+  enableWorkspaceProject: (
+    request: WorkspaceProjectEnableRequest,
+  ) => Promise<WorkspaceProjectOverview>;
+  saveWorkspaceProjectPlan: (
+    request: WorkspaceProjectSavePlanRequest,
+  ) => Promise<WorkspaceProjectPlan>;
+  startWorkspaceProject: (
+    request: WorkspaceProjectStartRequest,
+  ) => Promise<WorkspaceProjectStartResult>;
+  stopWorkspaceProject: (projectId: string) => Promise<WorkspaceProjectOverview>;
+  getWorkspaceProjectOverview: (projectId: string) => Promise<WorkspaceProjectOverview>;
+  previewProjectRevision: (request: ProjectPreviewRequest) => Promise<ProjectPreview>;
+  acceptProjectRevision: (request: ProjectAcceptRequest) => Promise<ProjectAcceptance>;
   onTaskBoardEvent: (callback: (event: TaskBoardEvent) => void) => () => void;
   // Task Label APIs
   listTaskLabels: (query: TaskLabelListQuery) => Promise<TaskLabelData[]>;

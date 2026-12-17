@@ -2,7 +2,12 @@ import { loadDocumentArchive } from "../security/document-archive";
 import { AgentRoleRepository } from "../agents/agent-repository-facades";
 import { TaskRepository, WorkspaceRepository } from "../database/repository-facades";
 import { ChannelRepository } from "../database/repository-facades";
-import { foldSearchText, quoteFtsTerm, splitSearchTokens } from "../database/fts-query";
+import {
+  foldSearchText,
+  foldSearchTextForFts,
+  quoteFtsTerm,
+  splitSearchTokens,
+} from "../database/fts-query";
 import {
   bindStatementContext,
   detachedStatementContext,
@@ -1163,8 +1168,8 @@ function normalizeMailboxSearchText(value: string): string {
   return foldSearchText(value);
 }
 
-function tokenizeMailboxQuery(query: string): string[] {
-  const normalized = normalizeMailboxSearchText(query);
+function tokenizeMailboxQuery(query: string, fold = normalizeMailboxSearchText): string[] {
+  const normalized = fold(query);
   // Unicode tokens (RECALL-9): an ASCII-only split dropped every non-Latin word.
   const tokens = splitSearchTokens(normalized.replace(/[_-]+/g, " ")).filter(
     (token) => !MAILBOX_QUERY_STOP_WORDS.has(token),
@@ -1451,7 +1456,8 @@ function clampConfidence(value: number): number {
 }
 
 function buildMailboxFtsQuery(query: string): string {
-  return tokenizeMailboxQuery(query)
+  // The FTS5 index keeps dotless ı distinct from i, so its terms keep it too.
+  return tokenizeMailboxQuery(query, foldSearchTextForFts)
     .map((token) => quoteFtsTerm(token))
     .join(" OR ");
 }
@@ -3260,7 +3266,8 @@ export class MailboxService {
         // Fall back below.
       }
     }
-    const needle = `%${normalizeMailboxSearchText(query)}%`;
+    // LIKE compares stored text, which keeps dotless ı.
+    const needle = `%${foldSearchTextForFts(query)}%`;
     return (await this.sql.all("searchMailboxRows_2", [needle, Math.max(limit * 3, 12)])) as Array<{
       thread_id: string;
       attachment_id: string | null;
@@ -5502,11 +5509,25 @@ export class MailboxService {
       if (state === "done" || state === "dismissed") {
         const followUpTaskId = metadata.followUpTaskId;
         if (followUpTaskId) {
-          const status = state === "done" ? "completed" : "cancelled";
-          await this.taskRepo.update(followUpTaskId, {
-            status,
-            completedAt: state === "done" ? now : undefined,
-          });
+          // Mailbox owns the untouched reminder only. Once that task starts,
+          // its run owns completion and any outstanding delivery receipts.
+          const reminder = await this.taskRepo.findById(followUpTaskId);
+          if (
+            reminder?.status === "pending" &&
+            reminder.source === "manual" &&
+            reminder.workspaceId === metadata.followUpTaskWorkspaceId &&
+            (reminder.runId ?? reminder.id) === reminder.id &&
+            (reminder.runRevision ?? 0) === 0 &&
+            !reminder.outcomeReason &&
+            !reminder.terminalStatus
+          ) {
+            // Closing a reminder records the user's decision. It supplies no
+            // verified assistant result for downstream automation.
+            await this.taskRepo.transition(reminder, {
+              status: state === "done" ? "completed" : "cancelled",
+              completedAt: now,
+            });
+          }
         }
       }
 

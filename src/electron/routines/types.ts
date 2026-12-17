@@ -1,3 +1,4 @@
+import type { RunSnapshot } from "../../shared/run-outcome";
 import type { AgentConfig } from "../../shared/types";
 import type { ChannelType } from "../gateway/channels/types";
 import type { CronSchedule } from "../cron/types";
@@ -187,6 +188,8 @@ export interface RoutineCreate extends Omit<
   RoutineDefinition,
   "id" | "createdAt" | "updatedAt" | "instructions" | "connectorPolicy" | "triggers" | "outputs"
 > {
+  /** Creation guard for a previewed schedule, never stored on a routine. */
+  expectedNextRunAtMs?: number;
   triggers?: RoutineTrigger[];
   outputs?: RoutineOutput[];
   instructions?: string;
@@ -238,8 +241,7 @@ export interface RoutineRun {
   updatedAt: number;
 }
 
-export interface RoutineTaskSnapshot {
-  status: string;
+export interface RoutineTaskSnapshot extends RunSnapshot {
   error?: string | null;
   resultSummary?: string | null;
   terminalStatus?: string | null;

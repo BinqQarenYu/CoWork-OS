@@ -27,6 +27,7 @@ import {
   RUN_COMMAND_MAX_TIMEOUT_MS,
 } from "../run-command-timeouts";
 import { createLogger } from "../../utils/logger";
+import { relativePathEscapes } from "../../utils/path-containment";
 import {
   describeFormulaCacheRestore,
   restoreXlsxFormulaCaches,
@@ -604,7 +605,7 @@ function resolveCommandCwd(workspacePath: string, cwd?: string): string {
 function resolveDockerSandboxCwd(workspacePath: string, cwd: string): string {
   const relative = path.relative(path.resolve(workspacePath), path.resolve(cwd));
   if (relative === "") return "/workspace";
-  if (relative.startsWith("..") || path.isAbsolute(relative)) return cwd;
+  if (relativePathEscapes(relative)) return cwd;
   return path.posix.join("/workspace", relative.split(path.sep).join("/"));
 }
 
@@ -981,6 +982,7 @@ export class ShellTools {
               command,
               cwd: options.cwd,
               ...(options.background ? { background: true } : { timeout: options.timeout }),
+              approvalPreview: { label: "Command", text: command },
               unsandboxed: true,
               reason: "no_os_sandbox_available",
             },
@@ -1445,6 +1447,8 @@ export class ShellTools {
       env?: Record<string, string>;
       signal?: AbortSignal;
       startupWaitMs?: unknown;
+      onAttemptExit?: (exitCode: number | null, stopped: boolean) => void;
+      authorizeDispatch?: () => Promise<void>;
       /** Name of the terminal tab that shows the process to the user. */
       title?: unknown;
     },
@@ -1524,7 +1528,8 @@ export class ShellTools {
       launch,
       normalizeChunk: (chunk) => this.sanitizeCommandOutput(stripScriptControlCodes(chunk)),
       redact: (text) => this.sanitizeCommandOutput(text),
-      onExit: (exited) =>
+      onExit: (exited) => {
+        options?.onAttemptExit?.(exited.exit_code, exited.status === "stopped");
         this.daemon.logEvent(this.taskId, "log", {
           message:
             exited.status === "stopped"
@@ -1532,7 +1537,8 @@ export class ShellTools {
               : `Background process ${exited.process_id} exited with code ${exited.exit_code ?? "unknown"}`,
           processId: exited.process_id,
           exitCode: exited.exit_code,
-        }),
+        });
+      },
     });
     const processId = summary.process_id;
     started.processId = processId;
@@ -1762,6 +1768,7 @@ export class ShellTools {
       timeout?: number;
       env?: Record<string, string>;
       signal?: AbortSignal;
+      authorizeDispatch?: () => Promise<void>;
     },
   ): Promise<RunCommandResult> {
     const { cwd, policies, beforeEffect, networkApproved } = await this.authorizeCommand(
@@ -1818,8 +1825,7 @@ export class ShellTools {
         }
         const restore = await restoreXlsxFormulaCaches(realPath);
         const relative = path.relative(this.workspace.path, file);
-        const label =
-          relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : file;
+        const label = relative && !relativePathEscapes(relative) ? relative : file;
         const note = describeFormulaCacheRestore(label, restore);
         if (note) notes.push(note);
       } catch (error) {
@@ -1835,7 +1841,12 @@ export class ShellTools {
    */
   private async authorizeCommand(
     command: string,
-    options?: { cwd?: string; timeout?: number; signal?: AbortSignal },
+    options?: {
+      cwd?: string;
+      timeout?: number;
+      signal?: AbortSignal;
+      authorizeDispatch?: () => Promise<void>;
+    },
     background = false,
   ): Promise<{
     cwd: string;
@@ -2098,6 +2109,10 @@ export class ShellTools {
     }
 
     await beforeEffect();
+    if (options?.authorizeDispatch) {
+      await options.authorizeDispatch();
+      await beforeEffect();
+    }
 
     // Log the command execution attempt
     this.daemon.logEvent(this.taskId, "tool_call", {

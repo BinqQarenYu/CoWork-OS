@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Live session (macOS)**: press Control+Shift+L in an app and talk; CoWork answers out loud and works in that app while you watch, and your keyboard and mouse always come first. Off until turned on in **Settings > Voice Mode > Live session**, with your choice of voice model and quick checks, spending caps, and a card with a button for anything risky. See [Live session](live-session.md).
 - **Sessions in tabs**: Cmd-click (Ctrl-click) a session, or **Open in new tab** in its **…** menu, to keep several open and switch with one click. See [Keyboard shortcuts](keyboard-shortcuts.md#tabs). [Watch it (26 s)](https://coworkosapp.com/clips/tabs-for-sessions.mp4).
 - **Float or dock the task panel**: float it as a card over the session, drag it to the edge to dock it, or drag it out again. See [Getting Started](getting-started.md#task-view-right). [Watch it (23 s)](https://coworkosapp.com/clips/float-the-panel.mp4).
 - **What needs you comes first**: a session waiting on an approval or a question moves into **Needs you** at the top of the sidebar and goes back to its place once you've answered. See [Getting Started](getting-started.md#sidebar-left). [Watch it (22 s)](https://coworkosapp.com/clips/needs-you-first.mp4).
@@ -91,6 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Settings > Import no longer stops with "Too many requests"**: previewing several sources, or changing the workspace or credentials box a few times, counted against the limit for real imports (5 a minute). Previews write nothing and now have their own, higher limit.
+- **Local models with a 16K context window reach their first tool call**: a fixed 8,000-token reply reserve took half of a 16K window (for example Ollama at `COWORK_OLLAMA_NUM_CTX=16384`), so a file-producing step could stop with `CONTEXT_CAPACITY_RECOVERY_EXHAUSTED` before any tool ran. Windows under 32K now keep a quarter of the window for the reply, each request carries only the tool definitions that fit the window (the step's own tools are always kept), and if the task still does not fit, the error names the window and the setting to raise. See [Context Compaction](context-compaction.md#small-context-windows).
 
 ### Security
 

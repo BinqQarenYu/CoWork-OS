@@ -1,6 +1,12 @@
 import { validGoalCompletionChecks } from "../../shared/goal-slash-command";
 import { ExecutionEnvironmentSelectionSchema } from "../../shared/execution-environment";
+import {
+  MAX_CONNECTORS_OFF,
+  MAX_CONNECTOR_ID_LENGTH,
+  mergeConnectorsOff,
+} from "../../shared/connectors-off";
 import { TASK_PROPOSAL_LIMITS } from "../../shared/task-proposals";
+import { MAX_CRON_EXPRESSION_LENGTH } from "../../shared/cron-schedule";
 /**
  * Input validation schemas for IPC handlers using Zod
  * Provides type-safe validation to prevent malformed input attacks
@@ -285,6 +291,11 @@ export const AgentConfigSchema = z
     gatewayContext: z.enum(["private", "group", "public"]).optional(),
     toolRestrictions: z.array(z.string().min(1).max(200)).max(50).optional(),
     allowedTools: z.array(z.string().min(1).max(200)).max(120).optional(),
+    connectorsOff: z
+      .array(z.string().trim().min(1).max(MAX_CONNECTOR_ID_LENGTH))
+      .max(MAX_CONNECTORS_OFF)
+      .transform((ids) => mergeConnectorsOff(ids))
+      .optional(),
     integrationMentions: z
       .array(
         z
@@ -520,17 +531,52 @@ export const ImageAttachmentSchema = z
     }
   });
 
-export const TaskCreateSchema = z.object({
-  title: z.string().min(1).max(MAX_TITLE_LENGTH),
-  prompt: z.string().min(1).max(MAX_PROMPT_LENGTH),
-  workspaceId: WorkspaceIdSchema,
-  generateTitle: z.boolean().optional(),
-  assignedAgentRoleId: z.string().uuid().optional(),
-  budgetTokens: z.number().int().positive().optional(),
-  budgetCost: z.number().positive().optional(),
-  agentConfig: AgentConfigSchema.optional(),
-  images: z.array(ImageAttachmentSchema).max(MAX_IMAGES_PER_MESSAGE).optional(),
-});
+const AgentMentionSchema = z.discriminatedUnion("source", [
+  z
+    .object({
+      source: z.literal("agent"),
+      id: z.string().min(1).max(256),
+      label: z.string().min(1).max(512),
+      iconKey: z.literal("agent"),
+    })
+    .strict(),
+  z
+    .object({
+      source: z.literal("everyone"),
+      id: z.literal("everyone"),
+      label: z.literal("everybody"),
+      iconKey: z.literal("agent"),
+    })
+    .strict(),
+]);
+
+export const TaskCreateSchema = z
+  .object({
+    submissionId: z.string().uuid().optional(),
+    title: z.string().min(1).max(MAX_TITLE_LENGTH),
+    prompt: z.string().min(1).max(MAX_PROMPT_LENGTH),
+    workspaceId: WorkspaceIdSchema,
+    generateTitle: z.boolean().optional(),
+    assignedAgentRoleId: z.string().uuid().optional(),
+    agentMentions: z.array(AgentMentionSchema).max(64).optional(),
+    budgetTokens: z.number().int().positive().optional(),
+    budgetCost: z.number().positive().optional(),
+    agentConfig: AgentConfigSchema.optional(),
+    images: z.array(ImageAttachmentSchema).max(MAX_IMAGES_PER_MESSAGE).optional(),
+  })
+  .refine(
+    (request) =>
+      !request.submissionId ||
+      (!request.images?.length &&
+        !request.agentConfig?.botConversation &&
+        !request.assignedAgentRoleId &&
+        !request.agentMentions?.length &&
+        !request.agentConfig?.temporary),
+    {
+      message: "Only a first-task text request can use an onboarding submission ID.",
+      path: ["submissionId"],
+    },
+  );
 
 export const TaskRenameSchema = z.object({
   id: z.string().uuid(),
@@ -555,7 +601,7 @@ export const AgentRoleModelFieldsSchema = z.object({
 export const TaskConnectorOffSchema = z
   .object({
     taskId: z.string().uuid(),
-    connectorId: z.string().trim().min(1).max(200),
+    connectorId: z.string().trim().min(1).max(MAX_CONNECTOR_ID_LENGTH),
     off: z.boolean(),
   })
   .strict();
@@ -572,6 +618,26 @@ export const TaskModelSelectionSchema = z
     reasoningEffort: ProviderReasoningEffortSchema,
   })
   .strict();
+
+const runReference = {
+  taskId: z.string().uuid(),
+  runId: z.string().regex(/^(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i),
+  runRevision: z.number().int().nonnegative().safe(),
+};
+export const TaskRecoverySchema = z.discriminatedUnion("action", [
+  z.object({ ...runReference, action: z.literal("inspect") }).strict(),
+  z.object({ ...runReference, action: z.literal("finish_review") }).strict(),
+  z.object({ ...runReference, action: z.literal("retry_verification") }).strict(),
+  z
+    .object({
+      ...runReference,
+      action: z.literal("resolve"),
+      attemptId: z.string().uuid(),
+      operationId: z.string().uuid(),
+      decision: z.enum(["observed", "not_applied"]),
+    })
+    .strict(),
+]);
 
 export const DiscardInterruptedTaskSchema = z
   .object({
@@ -719,6 +785,7 @@ export const FileImportDataSchema = z.object({
 });
 
 export const DocumentEditorOpenSessionSchema = z.object({
+  artifactId: z.string().trim().min(1).max(256).optional(),
   filePath: z
     .string()
     .min(1)
@@ -2981,7 +3048,7 @@ export const CronScheduleSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("cron"),
-      expr: z.string().trim().min(1).max(120),
+      expr: z.string().trim().min(1).max(MAX_CRON_EXPRESSION_LENGTH),
       tz: z.string().trim().max(100).optional(),
       endAtMs: CronTimestampMsSchema.optional(),
     })

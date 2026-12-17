@@ -1,3 +1,4 @@
+import { throwIfProviderBlocked } from "./provider-error-classifier";
 import type { ProviderDiagnosticFetch } from "./provider-diagnostic-fetch";
 import { createHash } from "crypto";
 import * as fs from "fs";
@@ -67,8 +68,10 @@ import {
   isGeminiNeonModel,
   getBundledModelInfo,
   QWEN4_MAX_MODEL,
-  GPT_6_2_MODELS,
-  isGpt62Model,
+  GPT_6_FIXED_EFFORT_MODELS,
+  GPT_6_3_ASTRA_MODEL,
+  isGpt6FixedEffortModel,
+  isGpt63Astra,
   KIMI_CODE_CHINA_BASE_URL,
   OPENROUTER_FREE_MODEL_ID,
   type ProviderCatalogEntry,
@@ -390,7 +393,8 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
     adapter instanceof BedrockProvider ||
     adapter instanceof OpenRouterProvider ||
     adapter instanceof PiProvider ||
-    adapter instanceof OpenCodeProvider
+    adapter instanceof OpenCodeProvider ||
+    isGpt63Astra(config.model)
       ? config.reasoningEffort
       : undefined;
   const provider = wrapProviderWithLocalInferenceAdmission(
@@ -401,8 +405,30 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
   const alreadyWrapped = (provider as Any).__detailedLLMLoggingWrapped === true;
   if (alreadyWrapped) return provider;
 
+  const outputLimitKey = (model: string) => {
+    const modelBase = model.trim().toLowerCase().split(":", 1)[0];
+    return model && config.type !== "moa" && !dynamicOutputLimitModels.has(modelBase)
+      ? JSON.stringify([route, model])
+      : null;
+  };
+  const boundedRequest = (request: LLMRequest, limit: number | undefined) => {
+    if (limit === undefined || !Number.isFinite(request.maxTokens)) return request;
+    return {
+      ...request,
+      outputTokenCap: Math.min(request.outputTokenCap ?? Infinity, limit),
+      maxTokens: Math.min(request.maxTokens, limit),
+    };
+  };
+
   const wrapped: LLMProvider = {
     type: provider.type,
+    getOutputBudgetSettings(modelId) {
+      const key = outputLimitKey(modelId || config.model);
+      return {
+        endpointMaxOutputTokens: key ? observedModelMaxTokens.get(key) : undefined,
+        reasoningEffort: defaultEffort,
+      };
+    },
     async createMessage(originalRequest: LLMRequest): Promise<LLMResponse> {
       const request =
         defaultEffort && originalRequest.reasoningEffort === undefined
@@ -414,16 +440,9 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
       // MoA delegates recovery to the concrete slot provider. Retrying the
       // preset here would repeat the entire reference/aggregator workflow.
       const singleRequest = Boolean(model) && config.type !== "moa";
-      const modelBase = model.trim().toLowerCase().split(":", 1)[0];
-      const limitKey =
-        singleRequest && !dynamicOutputLimitModels.has(modelBase)
-          ? JSON.stringify([route, model])
-          : null;
+      const limitKey = outputLimitKey(model);
       const observedLimit = limitKey ? observedModelMaxTokens.get(limitKey) : undefined;
-      const effectiveRequest =
-        observedLimit && Number.isFinite(request.maxTokens) && request.maxTokens > observedLimit
-          ? { ...request, maxTokens: observedLimit }
-          : request;
+      const effectiveRequest = boundedRequest(request, observedLimit);
       // Tag side-channel calls (no tools, very short system, small maxTokens) to avoid
       // confusing them with main agentic loop calls in the logs.
       const isSideCall =
@@ -435,7 +454,7 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
         `[LLM:${provider.type}] #${callId}${tag} start`,
         summarizeLLMRequest(effectiveRequest),
       );
-      if (effectiveRequest !== request) {
+      if (effectiveRequest.maxTokens !== request.maxTokens) {
         console.log(`[LLM:${provider.type}] #${callId} using observed model token limit`, {
           model: effectiveRequest.model,
           observedLimit,
@@ -457,6 +476,7 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
         );
         return response;
       } catch (error: Any) {
+        throwIfProviderBlocked(error);
         let effectiveError = error;
         const retryMaxTokens = singleRequest ? parseMaxTokensLimitFromError(error) : null;
         if (
@@ -471,7 +491,7 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
           });
           try {
             const response = normalizeResponseToolMetadata(
-              await provider.createMessage({ ...effectiveRequest, maxTokens: retryMaxTokens }),
+              await provider.createMessage(boundedRequest(effectiveRequest, retryMaxTokens)),
             );
             if (limitKey) {
               const priorLimit = observedModelMaxTokens.get(limitKey) ?? Infinity;
@@ -487,6 +507,7 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
             );
             return response;
           } catch (retryError: Any) {
+            throwIfProviderBlocked(retryError);
             effectiveError = retryError;
           }
         }
@@ -669,7 +690,10 @@ function createCustomProvider(
     });
   }
 
-  if (entry.compatibility === "openai") {
+  if (
+    entry.compatibility === "openai" ||
+    (resolvedType === "vercel-ai-gateway" && model === GPT_6_3_ASTRA_MODEL.gatewayId)
+  ) {
     return new OpenAICompatibleProvider({
       diagnosticFetch: config.diagnosticFetch,
       type: resolvedType,
@@ -3254,6 +3278,7 @@ export class LLMProviderFactory {
           OPENROUTER_MODELS[GEMINI_NEON_MODEL.gatewayId],
           OPENROUTER_MODELS[QWEN4_MAX_MODEL.openRouterId],
           OPENROUTER_MODELS["openai/gpt-6.1-terra"],
+          OPENROUTER_MODELS[GPT_6_3_ASTRA_MODEL.gatewayId],
           OPENROUTER_MODELS["openai/gpt-6.2-astra"],
           OPENROUTER_MODELS["openai/gpt-6.2-sol"],
           OPENROUTER_MODELS["anthropic/claude-fable-5.2"],
@@ -3295,7 +3320,7 @@ export class LLMProviderFactory {
             authMethod,
             settings.openai?.chatgptPlanType,
           ) || "gpt-6-astra";
-        const gpt62Models = GPT_6_2_MODELS.map(({ id, name, description }) => ({
+        const fixedEffortModels = GPT_6_FIXED_EFFORT_MODELS.map(({ id, name, description }) => ({
           key: id,
           displayName: name,
           description,
@@ -3308,7 +3333,7 @@ export class LLMProviderFactory {
                   displayName: "GPT-6 Astra",
                   description: "GPT-6 Astra for ChatGPT subscription access",
                 },
-                ...gpt62Models,
+                ...fixedEffortModels,
                 {
                   key: "gpt-6.1-sol",
                   displayName: "GPT-6.1 Sol",
@@ -3376,7 +3401,7 @@ export class LLMProviderFactory {
                   displayName: "GPT-6 Astra",
                   description: "Flagship model for complex reasoning and coding",
                 },
-                ...gpt62Models,
+                ...fixedEffortModels,
                 {
                   key: "gpt-6.1-sol",
                   displayName: "GPT-6.1 Sol",
@@ -3436,7 +3461,7 @@ export class LLMProviderFactory {
                   .filter(
                     ({ key }) =>
                       ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"].includes(key) ||
-                      (!hasPlanCatalog && isGpt62Model(key)),
+                      (!hasPlanCatalog && isGpt6FixedEffortModel(key)),
                   )
                   .filter((model) => !cachedModels.some((cached) => cached.key === model.key)),
                 ...cachedModels,
@@ -4405,7 +4430,7 @@ export class LLMProviderFactory {
         name: "Claude Opus 4.6",
         context_length: 1000000,
       },
-      ...GPT_6_2_MODELS.map(({ id, name }) => ({
+      ...GPT_6_FIXED_EFFORT_MODELS.map(({ id, name }) => ({
         id: `openai/${id}`,
         name,
         context_length: 1_050_000,
@@ -4576,7 +4601,7 @@ export class LLMProviderFactory {
         name: "GPT-6 Astra",
         description: "Flagship model for complex reasoning and coding",
       },
-      ...GPT_6_2_MODELS,
+      ...GPT_6_FIXED_EFFORT_MODELS,
       {
         id: "gpt-6.1-sol",
         name: "GPT-6.1 Sol",

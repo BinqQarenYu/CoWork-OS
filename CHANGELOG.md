@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- [Live session](docs/live-session.md) (macOS): press Control+Shift+L in an app and say what you want. CoWork does it in that app while you watch, without talking, and then waits for your next request; your keyboard and mouse always come first. It replies only to answer a question, ask you back or say something failed, in the pill, or out loud with **Speak replies** on. Turn it on in **Settings > Voice Mode > Live session**, pick the voice model and quick checks, and set spending caps. Risky actions wait for a click. When a request needs your pointer, such as a click or a drag in a web page or drawing, CoWork asks once per session to use your mouse and keyboard, and pauses the moment you touch them. With the mouse allowed, a request can move the session to another app ("put these in Reminders"); a blue dot marks each pointer action's point, and an amber ring marks what a confirmation waits on. The [Live session guide](docs/live-session-guide.md) walks through a first session with examples of what to say.
+- [Review an uncertain change](docs/work-session-model.md#recovery-actions) after stopping or reopening a task. Record what you found without repeating the action. If only an independent check failed, you can retry verification on the saved result.
+- [Project deliverables](docs/project-delivery.md) can require text, a file or a receipt. Approval applies to the file revision you reviewed. If its contents change, CoWork keeps the earlier decision and asks for a new review.
+
 - Build personal apps from a description, save workspace records, revise the app with version history, and share templates. The Client follow-ups starter lets you create a Gmail draft after reviewing the account, recipient, and message. [Personal apps](docs/personal-apps.md)
 - Import a folder of receipts or notes into a personal app. Select the files, review and correct the fields, then save the records. The app recognizes sources imported earlier. [Folder imports](docs/personal-apps.md#import-a-folder-of-receipts-or-notes)
 - Schedule, edit, or cancel one-time reminders on a personal app record. Open the record from the notification, even after restarting CoWork. [Record reminders](docs/personal-apps.md#set-a-reminder-on-a-record)
@@ -17,6 +21,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Calculate numeric fields, chart grouped counts and totals, and attach local files to personal app records. The Work estimates starter demonstrates all three. [Charts and formulas](docs/personal-apps.md#calculate-values-and-chart-records)
 - Review how field changes and deletions affect saved personal app records before applying them. See record counts, before-and-after examples, and values that need attention. [Schema migration previews](docs/personal-apps.md#review-a-schema-migration)
 - Update an installed personal app from a newer template file. Review field, view, action and record changes before applying the update to the same installation. [Template updates](docs/personal-apps.md#update-an-installed-app-from-a-template)
+
+### Changed
+
+- **CLI exit codes changed for partial results.** Following a partly finished task now exits with `1` instead of `0`. Results needing a person exit with `3`. Remote follow checks the current run after reconnecting. JSONL followers emit a final `task_outcome` record and keep startup diagnostics on stderr. [Task results and exit codes](docs/cli.md#task-results-and-exit-codes)
+- Direct and routed DeepSeek V4 Pro continuations now default to 16,000 tokens under equivalent settings. [Budget limits and overrides](docs/providers.md#output-budgeting)
+
+### Fixed
+
+- Mentioning an external agent in a question or quoted text no longer triggers delegation. The first task can be retried after a lost response without creating a second task or team.
+- A long summary or a file from earlier work can no longer satisfy a failed write. A partial result, missing required verification or explicit provider refusal keeps dependent work blocked.
+- When a successful write is recorded just before a crash, CoWork checks the saved step before resuming. If the step cannot be safely skipped, it asks you to review the change.
+- Memory and mailbox search now compare whole Turkish, accented and non-Latin words in their similarity ranking. Letters such as ç, ğ, ı, ö, ş and ü were dropped before ranking, so words were compared as fragments. Affected entries are re-indexed automatically after the update.
+- Memory and mailbox similarity ranking now treat Turkish ı, I, İ and i as the same letter, so "ığdır" matches "Iğdır" and "IĞDIR". Affected entries are re-indexed automatically after the update.
 
 ## [0.5.63] - 2026-11-15
 

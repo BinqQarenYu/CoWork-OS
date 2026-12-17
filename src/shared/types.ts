@@ -723,6 +723,7 @@ export type EventType =
   | "executing"
   | "tool_call"
   | "tool_result"
+  | "tool_receipt_recorded"
   | "tool_error"
   | "assistant_message"
   | "approval_requested"
@@ -814,6 +815,9 @@ export type EventType =
   | "shell_session_closed"
   | "llm_routing_changed"
   | "llm_retry"
+  | "llm_provider_stop"
+  | "llm_output_budget"
+  | "llm_output_budget_escalation"
   | "follow_up_completed"
   | "follow_up_failed"
   | "tool_warning"
@@ -973,7 +977,7 @@ export interface OrchestrationGraphRun {
   id: string;
   rootTaskId: string;
   workspaceId: string;
-  kind: "delegation" | "team" | "acp" | "mission_board";
+  kind: "delegation" | "team" | "acp" | "mission_board" | "workspace_project";
   status: OrchestrationGraphRunStatus;
   maxParallel: number;
   metadata?: Record<string, unknown>;
@@ -1475,6 +1479,7 @@ export interface PermissionRuntimeInfo {
 }
 
 export type ToolResultEnvelopeStatus =
+  | "unknown"
   | "queued"
   | "running"
   | "success"
@@ -1501,11 +1506,16 @@ export type ToolAttemptStatus =
 /** One dispatched call of a tool that writes or whose effect is unknown. */
 export interface ToolAttempt {
   id: string;
+  operationId?: string;
+  runId?: string;
+  /** Digest of an intended complete file replacement, never the contents. */
+  expectedHash?: string;
+  resolution?: string;
   taskId: string;
   stepId?: string;
   toolName: string;
   argsHash: string;
-  /** Stable across retries and restarts: derived from task, step, tool and canonical args. */
+  /** Stable for one logical operation. A new intent receives a new key even with identical args. */
   idempotencyKey: string;
   effect: Exclude<ToolAttemptEffect, "read">;
   /** File, path or URL the call acts on, when its input names one. */
@@ -1890,6 +1900,10 @@ export const TOOL_GROUPS = {
   ],
   // Write operations - medium risk
   "group:write": [
+    "proof_lab_verify",
+    "generate_video",
+    "get_video_generation_job",
+    "cancel_video_generation_job",
     "local_photoshop_create",
     "local_photoshop_edit",
     "native_application_create",
@@ -2656,6 +2670,12 @@ export interface AgentConfig {
   /** Optional origin channel that created the task (used for channel-aware gating) */
   originChannel?: ChannelType;
   /**
+   * Set only by the main-process live-session controller on the task that records a live
+   * session. Startup recovery alone reads it: such a task is closed, never resumed. It grants
+   * nothing; what a live session may do comes from the main-process live task registry.
+   */
+  liveSession?: true;
+  /**
    * Where a task without a gateway origin replies, for reply-style norms
    * (ChannelPersonaAdapter). Set by the event trigger engine for GitHub thread events.
    */
@@ -2734,9 +2754,21 @@ export interface AgentConfig {
   shellAccess?: boolean;
   /** Internal daemon-only contract for child helpers that must remain read-only. */
   readOnlyExecution?: boolean;
+  /** Internal read-only verifier scope. Only an answer may be checked from the supplied text alone. */
+  verificationInput?: "answer" | "work";
   /** Internal control-plane record. The graph is the sole executor for these board cards. */
   missionBoardWorkflow?: MissionBoardWorkflowConfig;
   missionBoardStage?: "work" | "review";
+  /**
+   * Internal record of a workspace project run. The graph is the sole executor: the task only
+   * lists the run in the workspace and never runs itself.
+   */
+  workspaceProjectRun?: { projectId: string; runId: string };
+  /**
+   * Set on each task a workspace project run started: the run it belongs to and its key in
+   * the plan. A task whose run was stopped is not resumed after a restart.
+   */
+  workspaceProjectTask?: { projectId: string; runId: string; key: string; filePath?: string };
   /**
    * Internal orchestrator-only marker for team work item lanes that reuse the
    * researcher worker label. These lanes keep the researcher tool denylist but
@@ -2744,6 +2776,8 @@ export interface AgentConfig {
    * follow-up overrides.
    */
   teamWorkItemLane?: boolean;
+  /** Set by the task writer only. Revalidate this item before a queued child executes. */
+  teamWorkItemAdmission?: { teamRunId: string; teamItemId: string };
   /** Require git worktree isolation for this task and fail fast if unavailable. */
   requireWorktree?: boolean;
   /**
@@ -3000,6 +3034,11 @@ export interface ResearchWorkflowConfig {
 
 export interface Task {
   id: string;
+  /** Host-issued execution identity and monotonically increasing lifecycle revision. */
+  runId?: string;
+  runRevision?: number;
+  /** Stable reason for the last decision. Cleared on a new run. */
+  outcomeReason?: string;
   title: string;
   prompt: string;
   rawPrompt?: string; // Original prompt used for intent routing (without strategy decoration)
@@ -3080,6 +3119,8 @@ export interface Task {
   strategyLock?: boolean; // When true, do not re-route intent at runtime
   budgetProfile?: "balanced" | "strict" | "aggressive";
   // Execution result metadata (for partial success + diagnostics)
+  /** Last unresolved provider outcome of this turn, safe to retain across restart. */
+  providerStop?: TaskProviderStop;
   terminalStatus?: TaskTerminalStatus;
   failureClass?: StepFailureClass;
   verificationVerdict?: VerificationVerdict;
@@ -3160,6 +3201,14 @@ export interface SkillApplication {
   appliedAt: number;
   contextDirectives?: SkillContextDirectives;
 }
+
+export type TaskProviderStop =
+  | "refusal"
+  | "malformed"
+  | "empty"
+  | "max_tokens"
+  | "transport_error"
+  | "end_turn";
 
 export type TaskTerminalStatus =
   | "ok"
@@ -3248,7 +3297,15 @@ export interface ResourceOverlap {
   holders: ResourceClaimHolder[];
 }
 
-export interface MergeReviewTask {
+export interface MergeReviewTask extends Pick<
+  Task,
+  | "runId"
+  | "runRevision"
+  | "terminalStatus"
+  | "failureClass"
+  | "verificationVerdict"
+  | "outcomeReason"
+> {
   taskId: string;
   title: string;
   branch: string;
@@ -4215,6 +4272,8 @@ export interface TaskTimelinePageCursor {
 
 export interface TaskTimelinePageRequest {
   taskId: string;
+  /** Seek to a message in this task and return a bounded window around it. */
+  aroundEventId?: string;
   cursor?: TaskTimelinePageCursor | null;
   limit?: number;
   byteLimit?: number;
@@ -4243,6 +4302,8 @@ export interface TaskTimelinePageSummary {
 
 export interface TaskTimelinePageResult {
   taskId: string;
+  /** Set for anchored reads. A null value means the anchor no longer exists in this task. */
+  resolvedAnchorId?: string | null;
   events: TaskEvent[];
   hasMoreHistory: boolean;
   nextCursor: TaskTimelinePageCursor | null;
@@ -4619,6 +4680,8 @@ export interface UnifiedRecallQuery {
   query: string;
   limit?: number;
   sourceTypes?: UnifiedRecallSourceType[];
+  /** Search just indexed conversation entries, without activity feed matches. */
+  conversationOnly?: boolean;
 }
 
 export interface UnifiedRecallResponse {
@@ -4869,6 +4932,11 @@ export interface BotWorkItem {
   title: string;
   view: BotWorkView;
   status: TaskStatus | "scheduled";
+  terminalStatus?: TaskTerminalStatus;
+  failureClass?: StepFailureClass;
+  verificationVerdict?: VerificationVerdict;
+  providerStop?: TaskProviderStop;
+  outcomeReason?: string;
   ownership: "assigned" | "delegated";
   assignedAgentRoleId?: string;
   parentTaskId?: string;
@@ -6329,6 +6397,8 @@ export interface AgentTeamRun {
   id: string;
   teamId: string;
   rootTaskId: string;
+  /** Captured by the task store at publication. Legacy rows have no run identity. */
+  rootRunId?: string;
   status: AgentTeamRunStatus;
   startedAt: number;
   completedAt?: number;
@@ -6723,6 +6793,10 @@ export type ManagedSessionStatus =
   | "awaiting_input"
   | "interrupted"
   | "completed"
+  | "partial_success"
+  | "needs_user_action"
+  | "verification_failed"
+  | "unverified"
   | "failed"
   | "cancelled";
 
@@ -8343,6 +8417,7 @@ export const IPC_CHANNELS = {
   TASK_WRAP_UP: "task:wrapUp",
   TASK_PAUSE: "task:pause",
   TASK_RESUME: "task:resume",
+  TASK_RECOVER_RUN: "task:recoverRun",
   TASK_FORK_SESSION: "task:forkSession",
   // Suggested tasks the agent proposed (task-proposals.ts)
   TASK_PROPOSAL_LIST: "taskProposal:list",
@@ -8678,6 +8753,16 @@ export const IPC_CHANNELS = {
   MISSION_BOARD_CREATE_WORKFLOW: "missionBoard:createWorkflow",
   MISSION_BOARD_GET_WORKFLOW: "missionBoard:getWorkflow",
   MISSION_BOARD_CANCEL_WORKFLOW: "missionBoard:cancelWorkflow",
+
+  // Workspace projects
+  WORKSPACE_PROJECT_GET: "workspaceProject:get",
+  WORKSPACE_PROJECT_ENABLE: "workspaceProject:enable",
+  WORKSPACE_PROJECT_SAVE_PLAN: "workspaceProject:savePlan",
+  WORKSPACE_PROJECT_START: "workspaceProject:start",
+  WORKSPACE_PROJECT_STOP: "workspaceProject:stop",
+  WORKSPACE_PROJECT_OVERVIEW: "workspaceProject:overview",
+  WORKSPACE_PROJECT_PREVIEW: "workspaceProject:preview",
+  WORKSPACE_PROJECT_ACCEPT: "workspaceProject:accept",
   TASK_MOVE_COLUMN: "task:moveColumn",
   TASK_SET_PRIORITY: "task:setPriority",
   TASK_SET_DUE_DATE: "task:setDueDate",
@@ -9018,6 +9103,7 @@ export const IPC_CHANNELS = {
   MCP_CONNECT_SERVER: "mcp:connectServer",
   MCP_DISCONNECT_SERVER: "mcp:disconnectServer",
   MCP_GET_STATUS: "mcp:getStatus",
+  MCP_GET_CONNECTOR_CHOICES: "mcp:getConnectorChoices",
   MCP_GET_SERVER_STATUS: "mcp:getServerStatus",
   MCP_GET_SERVER_TOOLS: "mcp:getServerTools",
   MCP_REFRESH_SERVER_TOOLS: "mcp:refreshServerTools",
@@ -9122,8 +9208,25 @@ export const IPC_CHANNELS = {
   // Main -> renderer: the window-capture shortcut grabbed the window in front.
   WINDOW_CAPTURE_RESULT: "window-capture:result",
 
+  // Live session (talk to CoWork while it works in one app). Settings, readiness and
+  // start/stop from the main window only; the TypeSafe key is write-only.
+  LIVE_SESSION_GET_SETTINGS: "liveSession:getSettings",
+  LIVE_SESSION_SAVE_SETTINGS: "liveSession:saveSettings",
+  LIVE_SESSION_SET_TYPESAFE_KEY: "liveSession:setTypesafeKey",
+  LIVE_SESSION_CLEAR_TYPESAFE_KEY: "liveSession:clearTypesafeKey",
+  LIVE_SESSION_GET_READINESS: "liveSession:getReadiness",
+  LIVE_SESSION_GET_OPTIONS: "liveSession:getOptions",
+  LIVE_SESSION_START: "liveSession:start",
+  LIVE_SESSION_STOP: "liveSession:stop",
+  LIVE_SESSION_STATUS: "liveSession:status",
+  // Main -> renderer: a live session started, changed phase or ended.
+  LIVE_SESSION_STATUS_CHANGED: "liveSession:statusChanged",
+  // Main -> live pill preload: carries the pill page's one MessagePort.
+  LIVE_PILL_PORT: "liveSession:pillPort",
+
   // Cron (Scheduled Tasks)
   CRON_GET_STATUS: "cron:getStatus",
+  CRON_PREVIEW_SCHEDULE: "cron:previewSchedule",
   CRON_LIST_JOBS: "cron:listJobs",
   CRON_GET_JOB: "cron:getJob",
   CRON_GET_RUN_HISTORY: "cron:getRunHistory",
@@ -9572,6 +9675,7 @@ export const IPC_CHANNELS = {
 
   // File Hub
   FILEHUB_LIST: "filehub:list",
+  FILEHUB_ARTIFACTS: "filehub:artifacts",
   FILEHUB_SEARCH: "filehub:search",
   FILEHUB_SEARCH_WORKSPACE: "filehub:search-workspace",
   FILEHUB_RECENT: "filehub:recent",
@@ -9628,6 +9732,10 @@ export const CUSTOM_LLM_PROVIDER_TYPES = [
   "venice",
   "synthetic",
   "morse",
+  "atlascloud",
+  "atlara",
+  "hopscotch",
+  "bf16",
   "kimi-code",
   "kimi-coding",
   "anthropic-compatible",
