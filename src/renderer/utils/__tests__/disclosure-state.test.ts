@@ -50,9 +50,19 @@ describe("disclosure intent", () => {
       type: "toggle",
       scope: "group",
       id: "current-group",
-      isCurrent: false,
+      isCurrent: true,
+      defaultExpanded: false,
     });
 
     expect(getDisclosureIntent(opened, "group", "current-group")).toBe("expanded");
+
+    const closed = disclosureIntentReducer(opened, {
+      type: "toggle",
+      scope: "group",
+      id: "current-group",
+      isCurrent: true,
+      defaultExpanded: false,
+    });
+    expect(getDisclosureIntent(closed, "group", "current-group")).toBe("collapsed");
   });
 });

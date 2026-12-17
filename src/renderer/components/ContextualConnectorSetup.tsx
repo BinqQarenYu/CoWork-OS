@@ -58,8 +58,8 @@ export function ContextualConnectorSetup({
         onClose={() => onResolve(false)}
       >
         <header>
-          <h2>Connect apps for this task</h2>
-          <p>Your request stays here while you connect. Review the account in each app’s setup.</p>
+          <h2>Connect to continue</h2>
+          <p>Set up the app below and CoWork will pick up your request right where you left off.</p>
         </header>
         <blockquote>{request.prompt}</blockquote>
         <div className="contextual-connector-list">
@@ -107,7 +107,7 @@ export function ContextualConnectorSetup({
           </section>
         )}
         <p className="contextual-connector-note">
-          Your task starts when you continue. Its existing access and approval settings still apply.
+          Your request resumes when you continue. CoWork will still ask before taking any irreversible action.
         </p>
         <footer>
           <button className="button-secondary" onClick={() => onResolve(false)}>

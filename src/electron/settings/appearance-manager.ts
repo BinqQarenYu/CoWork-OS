@@ -41,7 +41,7 @@ const DEFAULT_SETTINGS: AppearanceSettings = {
   costReceiptEnabled: false,
   subAgentStatsEnabled: false,
   todayFeedEnabled: false,
-  autoOpenTurnOutput: false,
+  autoOpenTurnOutput: true,
   runningSendMode: "steer",
   rightPanelMode: "docked",
   disclaimerAccepted: false,

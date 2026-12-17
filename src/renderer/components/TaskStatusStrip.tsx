@@ -53,6 +53,8 @@ interface TaskStatusStripProps {
   /** Sub-agents working right now; the live plan lists them under the current step. */
   workingSubAgents?: number;
   onViewSubAgents?: () => void;
+  /** Quiet mode: avoid duplicating live activity narration already shown inline in the feed. */
+  suppressLiveActivityLabel?: boolean;
 }
 
 function StatusIcon({ model }: { model: TaskStatusStripViewModel }) {
@@ -110,6 +112,7 @@ export function TaskStatusStrip({
   workingSubAgents = 0,
   onViewSubAgents,
   failureDiagnosis,
+  suppressLiveActivityLabel = false,
 }: TaskStatusStripProps) {
   const [open, setOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -317,9 +320,9 @@ export function TaskStatusStrip({
         {leading}
         <StatusIcon model={model} />
         <strong
-          className={`task-status-strip-primary${model.state === "working" ? " work-sweep" : ""}`}
+          className={`task-status-strip-primary${model.state === "working" && !suppressLiveActivityLabel ? " work-sweep" : ""}`}
         >
-          {model.primaryLabel}
+          {suppressLiveActivityLabel && model.state === "working" ? "Working" : model.primaryLabel}
         </strong>
         {model.hasUnreadActivity && (model.newActivityCount ?? 0) > 0 && (
           <span
@@ -334,7 +337,7 @@ export function TaskStatusStrip({
             {slot.label}
           </span>
         ))}
-        {model.compactMetricSlots.length < 2 && model.phaseLabel && (
+        {!suppressLiveActivityLabel && model.compactMetricSlots.length < 2 && model.phaseLabel && (
           <span className={`task-status-strip-phase phase-${model.compactMetricSlots.length + 1}`}>
             {model.phaseLabel}
           </span>

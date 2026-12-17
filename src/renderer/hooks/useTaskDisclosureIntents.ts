@@ -59,8 +59,8 @@ export function useTaskDisclosureIntents(
     [state],
   );
   const toggle = useCallback(
-    (scope: DisclosureScope, id: string, isCurrent = false) => {
-      apply({ type: "toggle", scope, id, isCurrent });
+    (scope: DisclosureScope, id: string, isCurrent = false, defaultExpanded?: boolean) => {
+      apply({ type: "toggle", scope, id, isCurrent, defaultExpanded });
     },
     [apply],
   );

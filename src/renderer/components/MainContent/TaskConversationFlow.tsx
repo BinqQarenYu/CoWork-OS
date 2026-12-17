@@ -1136,7 +1136,12 @@ interface TaskConversationFlowProps {
   events: TaskEvent[];
   activityGroupsById: Map<string, SharedTaskEventUiState["activityGroups"][number]>;
   disclosureIntents: DisclosureIntentState;
-  toggleDisclosureIntent: (scope: DisclosureScope, id: string, isCurrent?: boolean) => void;
+  toggleDisclosureIntent: (
+    scope: DisclosureScope,
+    id: string,
+    isCurrent?: boolean,
+    defaultExpanded?: boolean,
+  ) => void;
   handleCanvasClose: (sessionId: string) => void;
   handleMessageFeedback: (payload: {
     messageId: string;
@@ -2280,11 +2285,11 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   intent: getDisclosureIntent(disclosureIntents, "group", item.blockId),
                   // Compact step groups start folded to their summary ("Read files, ran
                   // a command"); verbose and replay views keep them open.
-                  isCurrent: expandSteps && isActive,
+                  isCurrent: isActive,
                   defaultExpanded: expandSteps,
                 });
                 const onToggle = () =>
-                  toggleDisclosureIntent("group", item.blockId, expandSteps && isActive);
+                  toggleDisclosureIntent("group", item.blockId, isActive, expandSteps);
                 const indicatorPosition = stepFeedTimelineIndexPosition.get(timelineIndex);
                 const showConnectorAbove =
                   typeof indicatorPosition === "number" && indicatorPosition > 0;

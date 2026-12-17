@@ -175,17 +175,17 @@ describe("AppearanceManager settings", () => {
     expect(AppearanceManager.loadSettings().commandOutputStyle).toBe("minimal");
   });
 
-  it("keeps turn-output auto-open off by default and persists an opt-in", () => {
+  it("auto-opens turn output by default and persists opting out", () => {
     mocks.storedSettings = { themeMode: "system", visualTheme: "warm", accentColor: "cyan" };
-    expect(AppearanceManager.loadSettings().autoOpenTurnOutput).toBe(false);
-
-    AppearanceManager.saveSettings({ autoOpenTurnOutput: true });
-    AppearanceManager.clearCache();
     expect(AppearanceManager.loadSettings().autoOpenTurnOutput).toBe(true);
+
+    AppearanceManager.saveSettings({ autoOpenTurnOutput: false });
+    AppearanceManager.clearCache();
+    expect(AppearanceManager.loadSettings().autoOpenTurnOutput).toBe(false);
 
     AppearanceManager.saveSettings({ autoOpenTurnOutput: "yes" as never });
     AppearanceManager.clearCache();
-    expect(AppearanceManager.loadSettings().autoOpenTurnOutput).toBe(true);
+    expect(AppearanceManager.loadSettings().autoOpenTurnOutput).toBe(false);
   });
 
   it("steers by default while the agent works and persists the queue choice", () => {

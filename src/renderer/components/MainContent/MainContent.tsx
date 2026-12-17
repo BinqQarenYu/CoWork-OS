@@ -1023,7 +1023,7 @@ function MainContentComponent({
   homeResearchVaultEnabled = false,
   homeNextActionsEnabled = false,
   todayFeedEnabled = false,
-  autoOpenTurnOutput = false,
+  autoOpenTurnOutput = true,
   runningSendMode = DEFAULT_RUNNING_SEND_MODE,
   windowCaptureRequest = null,
   onWindowCaptureConsumed,
@@ -10324,6 +10324,7 @@ function MainContentComponent({
                 ) : undefined
               }
               replay={isReplayMode}
+              suppressLiveActivityLabel={!verboseSteps && !isReplayMode}
               livePlan={livePlan}
               livePlanScopeKey={task.id}
               workingSubAgents={workingSubAgents}

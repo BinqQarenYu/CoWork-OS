@@ -2876,7 +2876,7 @@ export function App() {
   const [todayFeedEnabled, setTodayFeedEnabled] = useState(false);
   const [costReceiptEnabled, setCostReceiptEnabled] = useState(false);
   const [subAgentStatsEnabled, setSubAgentStatsEnabled] = useState(false);
-  const [autoOpenTurnOutput, setAutoOpenTurnOutput] = useState(false);
+  const [autoOpenTurnOutput, setAutoOpenTurnOutput] = useState(true);
   const [runningSendMode, setRunningSendMode] =
     useState<RunningSendMode>(DEFAULT_RUNNING_SEND_MODE);
   // A window captured with the global shortcut, waiting for the open composer to take it.
@@ -2914,7 +2914,7 @@ export function App() {
   // Sidebar collapse state. Collapsing hides the panel; the rail stays.
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
   const [sidebarPanelTab, setSidebarPanelTab] = useState<SidebarPanelTab>("sessions");
-  const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
+  const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(true);
   const [rightPanelMode, setRightPanelMode] = useState<RightPanelMode>("docked");
   const rightPanelModeRef = useRef<RightPanelMode>("docked");
   rightPanelModeRef.current = rightPanelMode;
@@ -2975,7 +2975,7 @@ export function App() {
   const selectedTaskIdRef = useRef<string | null>(null);
   const fetchedFullTaskForMentionMetadataRef = useRef<Set<string>>(new Set());
   const currentViewRef = useRef<AppView>("main");
-  const rightSidebarCollapsedRef = useRef(false);
+  const rightSidebarCollapsedRef = useRef(true);
   const botConversationPanelMemoryRef = useRef<{
     active: boolean;
     previousCollapsed: boolean | null;
@@ -4080,7 +4080,7 @@ export function App() {
         setCostReceiptEnabled(settings.costReceiptEnabled === true);
         setSubAgentStatsEnabled(settings.subAgentStatsEnabled === true);
         setRightPanelMode(settings.rightPanelMode === "floating" ? "floating" : "docked");
-        setAutoOpenTurnOutput(settings.autoOpenTurnOutput === true);
+        setAutoOpenTurnOutput(settings.autoOpenTurnOutput !== false);
         setRunningSendMode(
           isRunningSendMode(settings.runningSendMode)
             ? settings.runningSendMode

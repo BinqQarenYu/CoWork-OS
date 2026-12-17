@@ -18,6 +18,7 @@ export type DisclosureIntentAction =
       scope: DisclosureScope;
       id: string;
       isCurrent?: boolean;
+      defaultExpanded?: boolean;
     }
   | { type: "restore"; state: DisclosureIntentState }
   | { type: "reset" };
@@ -80,7 +81,11 @@ export function disclosureIntentReducer(
   const nextIntent =
     action.type === "set"
       ? action.intent
-      : resolveDisclosureExpanded({ intent: currentIntent, isCurrent: action.isCurrent })
+      : resolveDisclosureExpanded({
+            intent: currentIntent,
+            isCurrent: action.isCurrent,
+            defaultExpanded: action.defaultExpanded,
+          })
         ? "collapsed"
         : "expanded";
   return {
