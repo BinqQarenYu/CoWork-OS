@@ -34,7 +34,6 @@ import {
   startTransition,
   useSyncExternalStore,
 } from "react";
-import { PulseConsentPrompt } from "./components/PulseConsentPrompt";
 import {
   getSessionCommands,
   runSessionCommand,
@@ -102,26 +101,15 @@ import {
 import type { SpreadsheetTurnContext } from "./components/SpreadsheetArtifactViewer";
 import type { AutomationOwner } from "./components/automation-library";
 import { ResizableDividerHandle } from "./components/ResizableDividerHandle";
-import { DisclaimerModal } from "./components/DisclaimerModal";
 
 import { ONBOARDING_FIRST_TASK_OPTIONS } from "../shared/onboarding";
-import { ContextualConnectorSetup } from "./components/ContextualConnectorSetup";
 import { useContextualConnectorSetup } from "./hooks/useContextualConnectorSetup";
 import { ToastContainer } from "./components/Toast";
-import {
-  ComputerUseApprovalDialog,
-  isComputerUseAppGrantApproval,
-} from "./components/ComputerUseApprovalDialog";
-import {
-  BrowserUseApprovalDialog,
-  isBrowserUseDomainApproval,
-} from "./components/BrowserUseApprovalDialog";
-import { GenericApprovalDialog } from "./components/GenericApprovalDialog";
+import { isComputerUseAppGrantApproval } from "./utils/approval-predicates";
 import {
   approvalMatchesBrowserSession,
   isBrowserTabApproval,
 } from "./components/BrowserWorkbench/BrowserApprovalCard";
-import { ApproveAllSessionWarningDialog } from "./components/ApproveAllSessionWarningDialog";
 
 import type { InstalledPersonalApp, PersonalAppRecordScope } from "../shared/personal-apps";
 import type { BuildCheckoutOptions, RecentBuild } from "./components/calm/BuildPanel";
@@ -308,7 +296,6 @@ import { prefetchWhenIdle } from "./utils/idle-prefetch";
 import { preloadableLazy } from "./utils/preloadable-lazy";
 import {
   LazyHighlightedCodeBlock,
-  LazyHighlightedCodePreview,
   LazyMarkdownRenderer,
 } from "./components/lazy-renderers";
 import { serializeTaskSurfaceKey, type TaskSurfaceKey } from "./state/task-view-cache";
@@ -435,19 +422,27 @@ const InboxAgentPanel = preloadableLazy(() =>
 const AgentsHubPanel = preloadableLazy(() =>
   import("./components/AgentsHubPanel").then((module) => module.AgentsHubPanel),
 );
-// Loaded while idle after startup, so a first open renders at once instead of suspending.
+// Loaded while idle after startup, strictly limited to the streamlined core surfaces.
 const IDLE_PREFETCHED_SCREENS = [
   LazyMarkdownRenderer.preload,
   LazyHighlightedCodeBlock.preload,
   RightPanel.preload,
-  Settings.preload,
-  InboxAgentPanel.preload,
-  AgentsHubPanel.preload,
+  LibraryPanel.preload,
   AutomationStudioPanel.preload,
-  WorkView.preload,
-  TeamView.preload,
-  LazyHighlightedCodePreview.preload,
 ];
+const DisclaimerModal = lazy(() =>
+  import("./components/DisclaimerModal").then((module) => ({ default: module.DisclaimerModal })),
+);
+const ContextualConnectorSetup = lazy(() =>
+  import("./components/ContextualConnectorSetup").then((module) => ({
+    default: module.ContextualConnectorSetup,
+  })),
+);
+const LegacyApprovalModals = lazy(() =>
+  import("./components/LegacyApprovalModals").then((module) => ({
+    default: module.LegacyApprovalModals,
+  })),
+);
 const IDLE_PREFETCH_DELAY_MS = 2_000;
 const MissionControlPanel = lazy(() =>
   import("./components/mission-control").then((module) => ({
@@ -9235,7 +9230,9 @@ export function App() {
     return (
       <div className="app">
         {!usesNativeWindowFrame && <div className="title-bar" />}
-        <DisclaimerModal onAccept={handleDisclaimerAccept} />
+        <Suspense fallback={<TaskViewSkeleton />}>
+          <DisclaimerModal onAccept={handleDisclaimerAccept} />
+        </Suspense>
       </div>
     );
   }
@@ -9243,10 +9240,12 @@ export function App() {
   return (
     <div className={`app${RAIL_VIEWS.has(currentView) ? " app-shell" : ""}`}>
       {contextualConnectorSetup.request && (
-        <ContextualConnectorSetup
-          request={contextualConnectorSetup.request}
-          onResolve={contextualConnectorSetup.resolve}
-        />
+        <Suspense fallback={null}>
+          <ContextualConnectorSetup
+            request={contextualConnectorSetup.request}
+            onResolve={contextualConnectorSetup.resolve}
+          />
+        </Suspense>
       )}
       <PrivateBrowserPrompts />
       {isBrowserHost && <BrowserFolderPickerHost />}
@@ -9978,49 +9977,28 @@ export function App() {
             <QuickTaskFAB onCreateTask={handleQuickTask} />
           )}
 
-          {approveAllSessionWarningOpen ? (
-            <ApproveAllSessionWarningDialog
-              onConfirm={() => {
-                setApproveAllSessionWarningOpen(false);
-                handleSessionApproveAllConfirm();
-              }}
-              onCancel={() => {
-                setApproveAllSessionWarningOpen(false);
-                reshowPendingApprovalToasts();
-              }}
-            />
-          ) : computerUseAppGrantApproval ? (
-            <ComputerUseApprovalDialog
-              approval={computerUseAppGrantApproval}
-              onAllowSession={() => void handleApprovalResponse(computerUseAppGrantApproval, true)}
-              onDeny={() => void handleApprovalResponse(computerUseAppGrantApproval, false)}
-            />
-          ) : genericApproval &&
-            genericApproval.id === dockedBrowserApprovalId ? null : genericApproval &&
-            isBrowserUseDomainApproval(genericApproval) ? (
-            <BrowserUseApprovalDialog
-              approval={genericApproval}
-              onRespond={(action) =>
-                void handleApprovalResponse(genericApproval, action.startsWith("allow_"), action)
-              }
-            />
-          ) : genericApproval ? (
-            <GenericApprovalDialog
-              approval={genericApproval}
-              onRespond={(action, expectedRevisionHash) =>
-                void handleApprovalResponse(
-                  genericApproval,
-                  action.startsWith("allow_"),
-                  action,
-                  expectedRevisionHash,
-                )
-              }
-              onApproveAllSession={showApproveAllWarning}
-            />
-          ) : null}
-
-          {/* Ask for Pulse consent after the first successful real task, not at install. */}
-          <PulseConsentPrompt tasks={tasks} />
+          {(approveAllSessionWarningOpen || computerUseAppGrantApproval || genericApproval) && (
+            <Suspense fallback={null}>
+              <LegacyApprovalModals
+                approveAllSessionWarningOpen={approveAllSessionWarningOpen}
+                computerUseAppGrantApproval={computerUseAppGrantApproval}
+                genericApproval={genericApproval}
+                dockedBrowserApprovalId={dockedBrowserApprovalId}
+                onConfirmApproveAll={() => {
+                  setApproveAllSessionWarningOpen(false);
+                  handleSessionApproveAllConfirm();
+                }}
+                onCancelApproveAll={() => {
+                  setApproveAllSessionWarningOpen(false);
+                  reshowPendingApprovalToasts();
+                }}
+                onRespondApproval={(approval, approved, action, expectedRevisionHash) =>
+                  void handleApprovalResponse(approval, approved, action, expectedRevisionHash)
+                }
+                onShowApproveAllWarning={showApproveAllWarning}
+              />
+            </Suspense>
+          )}
 
           {/* Toast Notifications */}
           <ToastContainer

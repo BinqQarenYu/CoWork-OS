@@ -4404,16 +4404,23 @@ if (isMacSafeStorageMigrationWorker) {
           channelGateway,
           getRoutineService: () => routineService,
         });
-        // Auto-start control plane if enabled (and register methods/bridge)
-        await startControlPlaneFromSettings({
-          deps: {
-            agentDaemon,
-            dbManager,
-            channelGateway,
-            getRoutineService: () => routineService,
-          },
-          forceEnable: FORCE_ENABLE_CONTROL_PLANE || shouldAutoEnableDesktopControlPlane(),
-        });
+        // Auto-start control plane if enabled (deferred on normal desktop boot so UI stays snappy)
+        const startDesktopControlPlane = async () => {
+          await startControlPlaneFromSettings({
+            deps: {
+              agentDaemon,
+              dbManager,
+              channelGateway,
+              getRoutineService: () => routineService,
+            },
+            forceEnable: FORCE_ENABLE_CONTROL_PLANE || shouldAutoEnableDesktopControlPlane(),
+          });
+        };
+        if (FORCE_ENABLE_CONTROL_PLANE) {
+          await startDesktopControlPlane();
+        } else if (!startupQuietMode) {
+          deferStartupTask("control-plane-start", startDesktopControlPlane);
+        }
 
         // ── Gap features: triggers, briefing, file hub, web access ───────
         const db = dbManager.getDatabase();
@@ -4912,7 +4919,7 @@ if (isMacSafeStorageMigrationWorker) {
         );
         const activeDailyBriefingService = dailyBriefingService;
         setupBriefingHandlers(dailyBriefingService);
-        if (!startupQuietMode) {
+        if (!startupQuietMode && legacyBackgroundServicesEnabled) {
           deferStartupTask("daily-briefing-schedule-sync", async () => {
             if (!cronService) return;
             const configuredWorkspaceIds = dailyBriefingService

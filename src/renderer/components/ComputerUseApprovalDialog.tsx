@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { ApprovalRequest } from "../../shared/types";
+import { isComputerUseAppGrantApproval } from "../utils/approval-predicates";
+export { isComputerUseAppGrantApproval };
 
 function shortAccessLevel(level: unknown): string {
   if (level === "full_control") return "Full control";
@@ -13,15 +15,6 @@ function formatAccessLevel(level: unknown): string {
   if (level === "click_only") return "Click only (no typing)";
   if (level === "view_only") return "View only (screenshot & hover)";
   return String(level ?? "unknown");
-}
-
-export function isComputerUseAppGrantApproval(approval: ApprovalRequest): boolean {
-  return (
-    approval.type === "computer_use" &&
-    approval.details &&
-    typeof approval.details === "object" &&
-    (approval.details as { kind?: string }).kind === "computer_use_app_grant"
-  );
 }
 
 interface ComputerUseApprovalDialogProps {
