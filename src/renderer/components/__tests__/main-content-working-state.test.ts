@@ -365,7 +365,7 @@ describe("task automation creation", () => {
     expect(html).toContain("Create routine");
     expect(html).toContain("Task menu automation");
     expect(html).toContain("Turn this task into a recurring check");
-    expect(html).toContain("Manual");
+    expect(html).toContain("Daily");
   });
 
   it("builds the default Every 30m scheduled job payload from a task", () => {

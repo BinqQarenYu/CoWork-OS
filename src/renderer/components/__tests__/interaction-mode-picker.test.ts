@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { InteractionModePicker, interactionModeLabel } from "../MainContent/InteractionModePicker";
 
 describe("InteractionModePicker", () => {
-  it("offers Do, Ask and Plan and nothing else", () => {
+  it("offers Auto, Chat only and Plan first and nothing else", () => {
     const html = renderToStaticMarkup(
       createElement(InteractionModePicker, {
         selection: { mode: "smart" },
@@ -13,9 +13,9 @@ describe("InteractionModePicker", () => {
         onChange: () => {},
       }),
     );
-    expect(html).toContain(">Do</button>");
-    expect(html).toContain(">Ask</button>");
-    expect(html).toContain(">Plan</button>");
+    expect(html).toContain(">Auto</button>");
+    expect(html).toContain(">Chat only</button>");
+    expect(html).toContain(">Plan first</button>");
     expect(html).toContain("Work mode");
     expect(html).not.toContain("Advanced");
     expect(html).not.toContain(">Execute<");
@@ -24,11 +24,11 @@ describe("InteractionModePicker", () => {
     expect(html).not.toContain(">Verified<");
   });
   it("labels a pinned Plan selection even when closed", () => {
-    expect(interactionModeLabel({ mode: "smart", executionOverride: "plan" })).toBe("Plan");
+    expect(interactionModeLabel({ mode: "smart", executionOverride: "plan" })).toBe("Plan first");
   });
 
   it("maps the user-facing labels without changing the runtime selection", () => {
-    expect(interactionModeLabel({ mode: "chat" })).toBe("Ask");
-    expect(interactionModeLabel({ mode: "smart" })).toBe("Do");
+    expect(interactionModeLabel({ mode: "chat" })).toBe("Chat only");
+    expect(interactionModeLabel({ mode: "smart" })).toBe("Auto");
   });
 });

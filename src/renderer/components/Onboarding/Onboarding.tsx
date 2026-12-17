@@ -223,39 +223,39 @@ export function Onboarding({ onComplete, initialPrompt }: OnboardingProps) {
       }
 
       const nextSettings: Record<string, unknown> = {
-        ...(existing || {}),
+        ...existing,
         providerType: selectedProvider,
         modelKey,
       };
       if (selectedProvider === "anthropic") {
-        nextSettings.anthropic = { ...(existing?.anthropic || {}), apiKey: trimmedKey };
+        nextSettings.anthropic = { ...existing?.anthropic, apiKey: trimmedKey };
       } else if (selectedProvider === "openai") {
         nextSettings.openai = {
-          ...(existing?.openai || {}),
+          ...existing?.openai,
           apiKey: trimmedKey,
           authMethod: "api_key",
         };
       } else if (selectedProvider === "gemini") {
-        nextSettings.gemini = { ...(existing?.gemini || {}), apiKey: trimmedKey };
+        nextSettings.gemini = { ...existing?.gemini, apiKey: trimmedKey };
       } else if (selectedProvider === "openrouter") {
         nextSettings.openrouter = {
-          ...(existing?.openrouter || {}),
+          ...existing?.openrouter,
           apiKey: trimmedKey,
           model: modelKey,
         };
       } else if (selectedProvider === "deepseek") {
         nextSettings.deepseek = {
-          ...(existing?.deepseek || {}),
+          ...existing?.deepseek,
           apiKey: trimmedKey,
           model: modelKey,
         };
       } else if (selectedProvider === "groq") {
-        nextSettings.groq = { ...(existing?.groq || {}), apiKey: trimmedKey };
+        nextSettings.groq = { ...existing?.groq, apiKey: trimmedKey };
       } else if (selectedProvider === "xai") {
-        nextSettings.xai = { ...(existing?.xai || {}), apiKey: trimmedKey };
+        nextSettings.xai = { ...existing?.xai, apiKey: trimmedKey };
       } else if (selectedProvider === "ollama") {
         nextSettings.ollama = {
-          ...(existing?.ollama || {}),
+          ...existing?.ollama,
           baseUrl: ollamaUrl,
           model: modelKey,
         };
