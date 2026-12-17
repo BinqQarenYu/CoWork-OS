@@ -27,6 +27,42 @@ export const rendererCodeSplitting = {
       test: /[/\\]node_modules[/\\]three[/\\]build[/\\]three\.module\.js$/,
       priority: 15,
     },
+    // Schema validation library (zod) shared across renderer & answer surfaces.
+    {
+      name: "vendor-zod",
+      test: /[/\\]node_modules[/\\]zod[/\\]/,
+      priority: 16,
+    },
+    // Static model & provider catalogs change independently from UI code.
+    {
+      name: "model-catalog",
+      test: /[/\\]src[/\\]shared[/\\](?:model-metadata\.json|llm-provider-catalog\.ts)$/,
+      priority: 14,
+    },
+    // Bot roster & editor dialogs stay separated from the core sidebar shell.
+    {
+      name: "bot-dialogs",
+      test: /[/\\]src[/\\]renderer[/\\]components[/\\](?:BotsPane\.tsx|Bot[A-Za-z]+\.tsx|AgentRoleEditor\.tsx|UseCasesGallery\.tsx)$/,
+      priority: 13,
+    },
+    // Sidebar & notification shell split cleanly from App.tsx.
+    {
+      name: "sidebar-shell",
+      test: /[/\\]src[/\\]renderer[/\\]components[/\\](?:Sidebar\.tsx|NotificationPanel\.tsx|sidebar[/\\])/,
+      priority: 12,
+    },
+    // Shared task/timeline projection & markdown utilities.
+    {
+      name: "task-projection",
+      test: /[/\\]src[/\\](?:renderer[/\\]utils[/\\](?:task-|timeline-)|shared[/\\](?:timeline-|answer-surfaces[/\\]|bot-lifecycle\.ts))/,
+      priority: 11,
+    },
+    // Third-party icon and markdown parser vendor libraries.
+    {
+      name: "vendor-ui",
+      test: /[/\\]node_modules[/\\](?:lucide-react|mdast-|micromark|unist-|remark-|rehype-|vfile|property-information|hast-)/,
+      priority: 10,
+    },
   ],
 };
 
