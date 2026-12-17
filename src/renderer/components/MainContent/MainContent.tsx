@@ -335,7 +335,7 @@ import {
   type PromptComposerInputHandle,
 } from "../PromptComposerInput";
 import { sessionMentionCandidates, sessionMentionWhen } from "../../utils/session-mentions";
-import { SubAgentsStripButton, TaskStatusStrip } from "../TaskStatusStrip";
+import { RepeatRoutineStripButton, SubAgentsStripButton, TaskStatusStrip } from "../TaskStatusStrip";
 import { ThemeIcon } from "../ThemeIcon";
 import { BotMascot } from "../bot-mascot/BotMascot";
 import { mascotExpressionForBotConversation } from "../bot-mascot/mascot-expressions";
@@ -10306,7 +10306,8 @@ function MainContentComponent({
               leading={isBuildTaskView ? <BuildStripBadge /> : undefined}
               actions={
                 (isBuildTaskView && (buildChangedPaths.size > 0 || buildPreviewPath)) ||
-                showSubAgentsStripButton ? (
+                showSubAgentsStripButton ||
+                (task.status === "completed" && !remoteSession && !isBotConversation) ? (
                   <>
                     {showSubAgentsStripButton && onViewSubAgents && (
                       <SubAgentsStripButton count={childTasks.length} onOpen={onViewSubAgents} />
@@ -10319,6 +10320,9 @@ function MainContentComponent({
                     )}
                     {isBuildTaskView && buildPreviewPath && (
                       <BuildPreviewButton path={buildPreviewPath} onOpen={openWebArtifact} />
+                    )}
+                    {task.status === "completed" && !remoteSession && !isBotConversation && (
+                      <RepeatRoutineStripButton onOpen={() => setShowTaskAutomationModal(true)} />
                     )}
                   </>
                 ) : undefined
@@ -10353,15 +10357,15 @@ function MainContentComponent({
           {routineCreationNotice?.taskId === task.id && (
             <div className="task-automation-created-response" role="status">
               <div>
-                <strong>Automation created</strong>
+                <strong>Routine created</strong>
                 <span>
-                  {routineCreationNotice.name} is saved with {routineCreationNotice.triggerSummary}.
+                  {routineCreationNotice.name} is saved ({routineCreationNotice.triggerSummary}).
                 </span>
               </div>
               <button
                 type="button"
                 disabled={!onViewRoutine || !routineCreationNotice.routineId}
-                title={!onViewRoutine ? "Automation Library navigation is unavailable." : undefined}
+                title={!onViewRoutine ? "Routines view is unavailable." : undefined}
                 onClick={() => {
                   if (routineCreationNotice.routineId)
                     onViewRoutine?.(routineCreationNotice.routineId);

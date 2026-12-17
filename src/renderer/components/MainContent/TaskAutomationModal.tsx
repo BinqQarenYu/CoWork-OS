@@ -61,13 +61,12 @@ export function TaskAutomationModal({
   const [name, setName] = useState(defaultName);
   const [prompt, setPrompt] = useState(defaultPrompt);
   const [runMode, setRunMode] = useState<TaskAutomationRunMode>("chat");
-  const [triggerPreset, setTriggerPreset] = useState<TaskRoutineTriggerPreset>("manual");
+  const [triggerPreset, setTriggerPreset] = useState<TaskRoutineTriggerPreset>("daily");
   const [customCron, setCustomCron] = useState("*/30 * * * *");
   const [openMenu, setOpenMenu] = useState<"run" | "schedule" | null>(null);
   const [showTemplates, setShowTemplates] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const hasWorktree = Boolean(task.worktreePath);
   const selectedSchedule =
     triggerPreset === "manual" ? null : buildTaskAutomationSchedule(triggerPreset, customCron);
   const workspaceId = task.workspaceId || workspace?.id || "";
@@ -82,7 +81,7 @@ export function TaskAutomationModal({
     setName(defaultName);
     setPrompt(defaultPrompt);
     setError(null);
-    setTriggerPreset("manual");
+    setTriggerPreset("daily");
     setCustomCron("*/30 * * * *");
     setRunMode("chat");
     setShowTemplates(false);
@@ -254,7 +253,7 @@ export function TaskAutomationModal({
                 className="task-automation-prompt-input"
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
-                placeholder="Add prompt e.g. look for crashes in $sentry"
+                placeholder="Describe what CoWork should do each time, e.g. Summarize new updates every morning"
                 disabled={saving}
               />
               {triggerPreset === "custom" && (
@@ -317,17 +316,6 @@ export function TaskAutomationModal({
                         <span>Local</span>
                         {runMode === "local" && <CheckIcon size={16} aria-hidden="true" />}
                       </button>
-                      {hasWorktree && (
-                        <button
-                          type="button"
-                          className="task-automation-popover-item disabled"
-                          disabled
-                          title="Scheduled tasks cannot preserve task worktrees yet."
-                        >
-                          <GitFork size={16} aria-hidden="true" />
-                          <span>Worktree</span>
-                        </button>
-                      )}
                     </div>
                   )}
                 </div>
@@ -337,9 +325,9 @@ export function TaskAutomationModal({
                   <input
                     value={name}
                     onChange={(event) => setName(event.target.value)}
-                    placeholder="Automation name"
+                    placeholder="Routine name"
                     disabled={saving}
-                    aria-label="Automation name"
+                    aria-label="Routine name"
                   />
                 </label>
 
@@ -360,7 +348,7 @@ export function TaskAutomationModal({
                   </button>
                   {openMenu === "schedule" && (
                     <div className="task-automation-popover schedule" role="menu">
-                      <div className="task-automation-popover-title">Trigger</div>
+                      <div className="task-automation-popover-title">Schedule</div>
                       {scheduleOptions.map((option) => (
                         <button
                           key={option}

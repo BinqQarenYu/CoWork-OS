@@ -15,6 +15,7 @@ import {
   CirclePause,
   FileText,
   Loader2,
+  Repeat,
 } from "lucide-react";
 
 import type {
@@ -92,6 +93,21 @@ export function SubAgentsStripButton({ count, onOpen }: { count: number; onOpen:
       <Bot size={12} aria-hidden="true" />
       {count === 1 ? "Agent" : "Agents"}
       <span className="build-strip-count">{count}</span>
+    </button>
+  );
+}
+
+/** Quiet 1-click button on completed tasks to turn the workflow into a recurring Routine. */
+export function RepeatRoutineStripButton({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      className="build-strip-preview"
+      onClick={onOpen}
+      title="Run this workflow automatically on a schedule"
+    >
+      <Repeat size={12} aria-hidden="true" />
+      Repeat as routine
     </button>
   );
 }
